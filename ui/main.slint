@@ -1,0 +1,352 @@
+import { Button, ComboBox, CheckBox, LineEdit, ScrollView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export struct StageRow {
+    number: int,
+    label: string,
+    enabled: bool,
+    input: string,
+    original: string,
+    hint: string,
+}
+
+export struct F75Field {
+    label: string,
+    options: [string],
+    selected: int,
+    input: string,
+}
+
+export struct F75Key {
+    slot: int,
+    label: string,
+    color: color,
+}
+
+export struct F75KeyRow {
+    keys: [F75Key],
+}
+
+export global F75State {
+    in property <bool> available;
+    in property <[F75Field]> fields;
+    in property <[F75KeyRow]> key-rows;
+    in property <color> fixed-preview-color;
+    in-out property <int> selected-key;
+    in-out property <string> key-color;
+    callback select-key(int);
+    callback color-keys(bool, string);
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> has-settings;
+    in property <bool> can-confirm-awake;
+    callback already-awake();
+    in-out property <bool> initialize;
+    callback edit(int, string);
+    callback apply();
+
+}
+
+component F75Panel inherits Rectangle {
+    property <int> category;
+    property <string> lighting-effect: F75State.fields.length > 0 ? F75State.fields[0].input : "fixed";
+    property <bool> custom-lighting: root.lighting-effect == "custom";
+    property <bool> fast-neon: F75State.fields.length > 3 && F75State.fields[3].input == "4";
+    property <[color]> neon-colors: [#db36a7, #8353ff, #345bfb, #00b9dd, #6264ff];
+
+    function neon-color(column: int) -> color {
+        let phase = Math.mod(animation-tick() / (root.fast-neon ? 380ms : 950ms) - column * 0.3, root.neon-colors.length);
+        let stop = Math.floor(phase);
+        let next-stop = Math.mod(stop + 1, root.neon-colors.length);
+        return root.neon-colors[next-stop].mix(root.neon-colors[stop], phase - stop);
+    }
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #80808060;
+    f75-scroll := ScrollView {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        content-width: max(self.visible-width, f75-content.min-width);
+        content-height: max(self.visible-height, f75-content.preferred-height);
+        f75-content := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: f75-scroll.content-width;
+            height: self.preferred-height;
+            padding: 14px;
+            spacing: 6px;
+            Text { text: "AULA F75 · 2,4 GHz"; font-size: 24px; font-weight: 700; }
+            Text { text: F75State.available ? F75State.status : "Configuração do F75 disponível no Windows."; wrap: word-wrap; }
+            if F75State.available: VerticalLayout {
+                spacing: 6px;
+                if f75-scroll.visible-width < 400px: ComboBox {
+                    model: ["Iluminação", "Comportamento", "Remapeamento"];
+                    current-index: root.category;
+                    selected => { root.category = self.current-index; }
+                }
+                if f75-scroll.visible-width >= 400px: HorizontalBox {
+                    padding: 0px;
+                    Button { text: "Iluminação"; primary: root.category == 0; clicked => { root.category = 0; } }
+                    Button { text: "Comportamento"; primary: root.category == 1; clicked => { root.category = 1; } }
+                    Button { text: "Remapeamento"; primary: root.category == 2; clicked => { root.category = 2; } }
+                }
+                for field[index] in F75State.fields: VerticalBox {
+                    padding: 0px;
+                    spacing: 0px;
+                    if (root.category == 0 && (index <= 1
+                        || (index == 2 && root.lighting-effect == "fixed")
+                        || (index == 3 && root.lighting-effect == "neon")))
+                        || (root.category == 1 && index >= 4 && index <= 6)
+                        || (root.category == 2 && index >= 7): HorizontalBox {
+                        padding: 0px;
+                        Text { text: field.label; width: 140px; wrap: word-wrap; vertical-alignment: center; }
+                        if field.options.length == 0: LineEdit {
+                            text: field.input;
+                            enabled: !F75State.busy;
+                            edited(value) => { F75State.edit(index, value); }
+                        }
+                        if field.options.length > 0: ComboBox {
+                            model: field.options;
+                            current-index: field.selected;
+                            enabled: !F75State.busy;
+                            selected(value) => { F75State.edit(index, value); }
+                        }
+                    }
+                }
+                if root.category == 0: VerticalBox {
+                    padding: 0px;
+                    spacing: 5px;
+                    if root.custom-lighting: Text { text: "Selecione uma tecla e escolha a cor. Use 000000 para apagar."; wrap: word-wrap; }
+                    keyboard-scroll := ScrollView {
+                        min-width: 0px;
+                        height: keyboard-content.preferred-height + 12px;
+                        content-width: max(self.visible-width, keyboard-content.min-width);
+                        content-height: self.visible-height;
+                        keyboard-content := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: keyboard-scroll.content-width;
+                            height: self.preferred-height;
+                            spacing: 4px;
+                            for row in F75State.key-rows: HorizontalBox {
+                                padding: 0px;
+                                spacing: 4px;
+                                for key[column] in row.keys: key-cap := VerticalBox {
+                                    property <color> light: root.custom-lighting ? key.color
+                                        : root.lighting-effect == "neon" ? root.neon-color(column)
+                                        : F75State.fixed-preview-color;
+                                    padding: 0px;
+                                    spacing: 1px;
+                                    if root.custom-lighting: Button {
+                                        text: key.label;
+                                        primary: F75State.selected-key == key.slot;
+                                        enabled: !F75State.busy;
+                                        clicked => { F75State.select-key(key.slot); }
+                                    }
+                                    if !root.custom-lighting: Rectangle {
+                                        min-width: max(34px, legend.preferred-width + 14px);
+                                        height: 30px;
+                                        border-radius: 4px;
+                                        border-width: 1px;
+                                        border-color: #6a7280;
+                                        background: key-cap.light.mix(#222630, 0.22);
+                                        legend := Text {
+                                            text: key.label;
+                                            color: #ffffff;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Rectangle { height: 5px; background: key-cap.light; border-radius: 2px; }
+                                }
+                            }
+                        }
+                    }
+                    if root.custom-lighting: VerticalBox {
+                        padding: 0px;
+                        LineEdit {
+                            placeholder-text: "RRGGBB";
+                            text <=> F75State.key-color;
+                            enabled: !F75State.busy;
+                        }
+                        Button {
+                            text: "Definir cor da tecla";
+                            enabled: !F75State.busy;
+                            clicked => { F75State.color-keys(false, F75State.key-color); }
+                        }
+                        Button {
+                            text: "Usar em todas as teclas";
+                            enabled: !F75State.busy;
+                            clicked => { F75State.color-keys(true, F75State.key-color); }
+                        }
+                    }
+                }
+                if F75State.can-confirm-awake: Button {
+                    text: "O teclado já está acordado";
+                    clicked => { F75State.already-awake(); }
+                }
+                if !F75State.has-settings: CheckBox {
+                    text: "Aplicar base inicial de iluminação, tempos e camada Default";
+                    enabled: !F75State.busy;
+                    checked <=> F75State.initialize;
+                }
+                Button {
+                    text: "Aplicar";
+                    enabled: !F75State.busy && (F75State.has-settings || F75State.initialize);
+                    clicked => { F75State.apply(); }
+                }
+            }
+        }
+    }
+}
+
+export component KittyHubWindow inherits Window {
+    title: "KittyHub";
+    preferred-width: 1080px;
+    preferred-height: 660px;
+    min-width: 480px;
+    min-height: 300px;
+    in property <string> battery-status: "Bateria: aguardando leitura";
+    in property <string> status: "Procurando o receptor do V6…";
+    in property <[StageRow]> stages;
+    in property <int> active-stage;
+    in-out property <int> selected-stage;
+    in property <[int]> polling-options;
+    in property <int> current-polling;
+    in-out property <int> selected-polling;
+    in-out property <bool> busy;
+    in property <string> current-key;
+    in property <string> current-sleep;
+    in property <string> current-deep-sleep;
+    in-out property <string> input-key;
+    in-out property <string> input-sleep;
+    in-out property <string> input-deep-sleep;
+    in property <bool> current-angle;
+    in property <bool> current-ripple;
+    in-out property <bool> selected-angle;
+    in-out property <bool> selected-ripple;
+    callback refresh();
+    in-out property <bool> dpi-edited;
+    callback choose-dpi(int, string);
+    callback apply-changes();
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+        Rectangle {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #80808060;
+            v6-scroll := ScrollView {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-width: max(self.visible-width, v6-content.min-width);
+                content-height: max(self.visible-height, v6-content.preferred-height);
+                v6-content := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: v6-scroll.content-width;
+                    height: self.preferred-height;
+                    padding: 14px;
+                    spacing: 10px;
+                    Text { text: "Attack Shark V6"; font-size: 24px; font-weight: 700; }
+                    Text { text: root.status; wrap: word-wrap; }
+                    Text { text: root.battery-status; }
+                    if root.active-stage > 0: Text { text: "Estágio ativo: " + root.active-stage; }
+                    if root.stages.length > 0: Text { text: "DPI: 50–10.000 (passo 50) · 10.100–25.000 (passo 100)"; wrap: word-wrap; }
+                    for stage[index] in root.stages: HorizontalBox {
+                        padding: 0px;
+                        Button {
+                            text: stage.label;
+                            primary: root.selected-stage == stage.number;
+                            enabled: stage.enabled && !root.busy;
+                            clicked => { root.selected-stage = stage.number; }
+                        }
+                        LineEdit {
+                            text: stage.input;
+                            placeholder-text: stage.hint;
+                            enabled: stage.enabled && !root.busy;
+                            edited(value) => { root.choose-dpi(index, value); }
+                        }
+                    }
+                    if root.stages.length > 0: VerticalBox {
+                        padding: 0px;
+                        Text {
+                            text: root.current-polling > 0
+                                ? "Polling rate atual: " + root.current-polling + " Hz"
+                                : "Polling rate atual desconhecido";
+                        }
+                        HorizontalBox {
+                            padding: 0px;
+                            for rate in root.polling-options: Button {
+                                text: rate + " Hz";
+                                primary: root.selected-polling == rate;
+                                enabled: !root.busy;
+                                clicked => { root.selected-polling = rate; }
+                            }
+                        }
+                    }
+                    if root.stages.length > 0: HorizontalBox {
+                        padding: 0px;
+                        CheckBox {
+                            text: "Angle Snap";
+                            checked <=> root.selected-angle;
+                            enabled: !root.busy;
+                        }
+                        CheckBox {
+                            text: "Ripple Control";
+                            checked <=> root.selected-ripple;
+                            enabled: !root.busy;
+                        }
+                    }
+                    if root.stages.length > 0: HorizontalBox {
+                        padding: 0px;
+                        VerticalBox {
+                            padding: 0px;
+                            Text { text: "Resposta (ms)"; }
+                            LineEdit { text <=> root.input-key; enabled: !root.busy; min-width: 90px; }
+                        }
+                        VerticalBox {
+                            padding: 0px;
+                            Text { text: "Sleep (min)"; }
+                            LineEdit { text <=> root.input-sleep; enabled: !root.busy; min-width: 90px; }
+                        }
+                        VerticalBox {
+                            padding: 0px;
+                            Text { text: "Deep Sleep (min)"; }
+                            LineEdit { text <=> root.input-deep-sleep; enabled: !root.busy; min-width: 90px; }
+                        }
+                    }
+                    HorizontalBox {
+                        Button {
+                            text: "Atualizar";
+                            enabled: !root.busy;
+                            clicked => { root.refresh(); }
+                        }
+                        Button {
+                            text: "Aplicar";
+                            enabled: !root.busy && (root.dpi-edited
+                                || root.selected-stage != root.active-stage
+                                || root.selected-polling != root.current-polling
+                                || root.selected-angle != root.current-angle
+                                || root.selected-ripple != root.current-ripple
+                                || root.input-key != root.current-key
+                                || root.input-sleep != root.current-sleep
+                                || root.input-deep-sleep != root.current-deep-sleep);
+                            clicked => { root.apply-changes(); }
+                        }
+                    }
+                }
+            }
+        }
+        F75Panel {
+            min-width: 0px;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
