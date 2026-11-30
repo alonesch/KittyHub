@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KittyHub
+Comment=Configuração de periféricos
+Comment[en]=Peripheral configuration
+Exec=kittyhub
+Icon=kittyhub
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true

@@ -2164,7 +2164,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kittyhub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fontique",
  "hidapi",
@@ -3708,6 +3708,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

@@ -1,4 +1,4 @@
-use crate::{F75Field, F75Key, F75KeyRow, F75State, KittyHubWindow};
+use super::{F75Field, F75Key, F75KeyRow, F75State, KittyHubWindow};
 use kittyhub::f75;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{
@@ -85,7 +85,7 @@ pub fn register(ui: &KittyHubWindow) {
         if let Some(ui) = weak.upgrade() {
             let panel = ui.global::<F75State>();
             panel.set_selected_key(slot);
-            panel.set_key_color(palette_color(&colors.borrow(), slot).into());
+            show_selected_key(&ui, &colors.borrow());
         }
     });
     let weak = ui.as_weak();
@@ -207,6 +207,19 @@ fn preview_color(input: &str) -> slint::Color {
     slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
+fn show_selected_key(ui: &KittyHubWindow, palette: &serde_json::Value) {
+    let panel = ui.global::<F75State>();
+    let slot = panel.get_selected_key();
+    let label = f75::KEY_ROWS
+        .iter()
+        .flat_map(|row| row.iter())
+        .find_map(|&(key, label)| (key as i32 == slot).then_some(label));
+    let color = palette_color(palette, slot);
+    panel.set_selected_key_label(label.unwrap_or_default().into());
+    panel.set_selected_preview_color(preview_color(color));
+    panel.set_key_color(color.into());
+}
+
 fn show_palette(ui: &KittyHubWindow, palette: &serde_json::Value) {
     let rows: Vec<_> = f75::KEY_ROWS
         .iter()
@@ -226,8 +239,7 @@ fn show_palette(ui: &KittyHubWindow, palette: &serde_json::Value) {
         .collect();
     ui.global::<F75State>()
         .set_key_rows(ModelRc::new(VecModel::from(rows)));
-    ui.global::<F75State>()
-        .set_key_color(palette_color(palette, ui.global::<F75State>().get_selected_key()).into());
+    show_selected_key(ui, palette);
 }
 
 fn apply(

@@ -1,3 +1,5 @@
+import "assets/InstrumentSans.ttf";
+import "assets/Marcellus-Regular.ttf";
 import { Button, ComboBox, CheckBox, LineEdit, ScrollView, VerticalBox, HorizontalBox } from "std-widgets.slint";
 
 export struct StageRow {
@@ -32,6 +34,8 @@ export global F75State {
     in property <[F75KeyRow]> key-rows;
     in property <color> fixed-preview-color;
     in-out property <int> selected-key;
+    in property <string> selected-key-label;
+    in property <color> selected-preview-color;
     in-out property <string> key-color;
     callback select-key(int);
     callback color-keys(bool, string);
@@ -201,12 +205,355 @@ component F75Panel inherits Rectangle {
     }
 }
 
+global Mineral {
+    out property <color> background: #171918;
+    out property <color> bar: #1d201e;
+    out property <color> card: #232724;
+    out property <color> text: #f1f3ef;
+    out property <color> muted: #a8b0aa;
+    out property <color> accent: #8fc5a1;
+}
+
+component MineralAction inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    min-width: 156px;
+    opacity: root.enabled ? 1 : 0.6;
+    height: 44px;
+    border-radius: 10px;
+    background: touch.has-hover ? #363d38 : root.primary ? Mineral.accent : Mineral.card;
+    Text {
+        text: root.label;
+        color: root.primary && !touch.has-hover ? #14231a : Mineral.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 15px;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component MineralTitle inherits Text {
+    color: Mineral.text;
+    font-family: "Marcellus";
+}
+
+component DeviceCard inherits Rectangle {
+    in property <string> label;
+    in property <string> summary;
+    in property <image> art;
+    in property <length> art-width: 190px;
+    callback clicked();
+    horizontal-stretch: 1;
+    height: 390px;
+    border-radius: 18px;
+    background: hit.has-hover ? #303631 : Mineral.card;
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: parent.width - 24px;
+        height: 224px;
+        border-radius: 13px;
+        background: Mineral.bar;
+        Image { source: root.art; width: min(parent.width - 24px, root.art-width); height: 210px; image-fit: contain; }
+    }
+    MineralTitle { x: 24px; y: 261px; text: root.label; font-size: 23px; }
+    Text { x: 24px; y: 297px; text: "Dongle 2,4 GHz"; color: Mineral.muted; font-size: 13px; }
+    Rectangle { x: 24px; y: 327px; width: parent.width - 48px; height: 1px; background: #363d38; }
+    Text { x: 24px; y: 346px; width: parent.width - 64px; text: root.summary; color: Mineral.accent; font-size: 14px; overflow: elide; }
+    Text { x: parent.width - 43px; y: 343px; text: "›"; color: Mineral.accent; font-size: 20px; }
+    hit := TouchArea { clicked => { root.clicked(); } }
+}
+
+component MineralPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <bool> navigation;
+    callback clicked();
+    height: root.navigation ? 44px : 36px;
+    border-radius: 8px;
+    background: root.selected ? (root.navigation ? Mineral.card : #363d38)
+        : area.has-hover ? #303631 : (root.navigation ? transparent : Mineral.bar);
+    Text {
+        x: 12px;
+        width: parent.width - 16px;
+        text: root.label;
+        color: root.selected ? Mineral.accent : Mineral.muted;
+        font-size: root.navigation ? 15px : 13px;
+        font-weight: root.selected ? 600 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    area := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component MineralInput inherits Rectangle {
+    in-out property <string> value <=> editor.text;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    in property <bool> plain;
+    callback edited(string);
+    callback accepted(string);
+    height: 36px;
+    min-width: 0px;
+    border-radius: 6px;
+    background: root.plain && !editor.has-focus ? transparent : Mineral.bar;
+    editor := TextInput {
+        x: 10px;
+        width: max(0px, parent.width - 16px);
+        color: root.selected ? Mineral.accent : Mineral.text;
+        font-size: 16px;
+        font-weight: root.selected ? 600 : 400;
+        vertical-alignment: center;
+        single-line: true;
+        read-only: !root.enabled;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+}
+
+component LightingMap inherits Rectangle {
+    in property <string> effect;
+    in property <bool> fast;
+    property <[color]> neon: [#db36a7, #8353ff, #345bfb, #00b9dd, #6264ff];
+    function light(column: int, saved: color) -> color {
+        if root.effect == "custom" { return saved; }
+        if root.effect != "neon" { return F75State.fixed-preview-color; }
+        let phase = Math.mod(animation-tick() / (root.fast ? 380ms : 950ms) - column * 0.3, root.neon.length);
+        let start = Math.floor(phase);
+        return root.neon[Math.mod(start + 1, root.neon.length)].mix(root.neon[start], phase - start);
+    }
+    // Coordinates follow the ANSI F75 frame in Figma, in a 506-unit case.
+    property <[int]> row-offsets: [0, 13, 28, 43, 57, 71];
+    property <[int]> key-x: [14, 73, 103, 133, 163, 203, 233, 263, 293, 331, 361, 391, 421, 14, 44, 74, 104, 134, 164, 194, 224, 254, 284, 314, 344, 374, 403, 460, 14, 59, 89, 119, 149, 179, 209, 239, 269, 299, 329, 359, 389, 419, 460, 14, 67, 97, 127, 157, 187, 217, 247, 277, 307, 337, 367, 395, 460, 14, 82, 112, 142, 172, 202, 232, 262, 292, 322, 352, 380, 434, 460, 14, 51, 89, 127, 313, 350, 400, 431, 461];
+    property <[int]> key-width: [29, 28, 28, 28, 28, 28, 28, 28, 27, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 27, 55, 28, 43, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 39, 28, 51, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 26, 63, 28, 66, 28, 28, 28, 28, 28, 28, 28, 28, 28, 26, 52, 24, 28, 35, 36, 36, 184, 35, 35, 29, 28, 27];
+    property <[int]> row-y: [13, 53, 83, 112, 142, 171];
+    height: 238px;
+    border-radius: 15px;
+    border-width: 1.5px;
+    border-color: #515e54;
+    background: #191e1a;
+    for row[row-index] in F75State.key-rows: Rectangle {
+        x: 0px;
+        y: root.row-y[row-index] * 1.08px;
+        width: root.width;
+        height: 30px;
+        for key[column] in row.keys: cap := Rectangle {
+            property <int> position: root.row-offsets[row-index] + column;
+            x: root.key-x[self.position] * root.width / 506;
+            width: root.key-width[self.position] * root.width / 506;
+            property <color> light: root.light(column, key.color);
+            property <bool> lit: cap.light != #000000;
+            height: 28px;
+            y: 0px;
+            border-width: 1px;
+            border-color: F75State.selected-key == key.slot && root.effect == "custom" ? Mineral.accent
+                : cap.lit ? cap.light : #48544c;
+            border-radius: 4px;
+            background: #2b322d;
+            Text {
+                x: 5px;
+                width: max(0px, parent.width - 8px);
+                text: key.label == "Backspace" ? "Back" : key.label == "Shift dir." ? "Shift"
+                    : key.label == "Ctrl dir." ? "Ctrl" : key.label;
+                font-size: 11px;
+                color: root.effect == "custom" && cap.lit ? #e1e7e2 : Mineral.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            TouchArea {
+                enabled: root.effect == "custom" && !F75State.busy;
+                clicked => { F75State.select-key(key.slot); }
+            }
+        }
+    }
+    Rectangle {
+        x: 58 * root.width / 506;
+        y: 17px;
+        width: 3px;
+        height: 20px;
+        border-radius: 1px;
+        background: Mineral.accent;
+    }
+    Rectangle {
+        x: 459 * root.width / 506;
+        y: 6px;
+        width: 38px;
+        height: 38px;
+        border-radius: 19px;
+        background: #343d36;
+        border-width: 1.5px;
+        border-color: #93a198;
+        Rectangle { width: 27px; height: 27px; border-radius: 14px; border-width: 1px; border-color: #57665c; }
+        Rectangle { x: 18px; y: 5px; width: 2px; height: 6px; border-radius: 1px; background: #cad7ce; }
+    }
+}
+
 export component KittyHubWindow inherits Window {
     title: "KittyHub";
-    preferred-width: 1080px;
-    preferred-height: 660px;
-    min-width: 480px;
-    min-height: 300px;
+    preferred-width: root.bench ? 1080px : 1200px;
+    preferred-height: root.bench ? 660px : 740px;
+    min-width: root.bench ? 480px : 640px;
+    default-font-family: root.bench ? "" : "Instrument Sans";
+    min-height: root.bench ? 300px : 420px;
+    no-frame: !root.bench;
+    resize-border-width: root.bench ? 0px : 8px;
+    background: root.bench ? #202124 : Mineral.background;
+    in property <bool> bench;
+    in property <float> scan-angle;
+    in property <bool> v6-present;
+    in property <bool> f75-present;
+    in-out property <int> discovery;
+    property <int> device;
+    property <int> tab-index;
+    property <bool> mouse: root.device == 1;
+    property <bool> dirty: root.dpi-edited || root.selected-stage != root.active-stage
+        || root.selected-polling != root.current-polling || root.selected-angle != root.current-angle
+        || root.selected-ripple != root.current-ripple || root.input-key != root.current-key
+        || root.input-sleep != root.current-sleep || root.input-deep-sleep != root.current-deep-sleep;
+    property <string> lighting-effect: F75State.fields.length > 0 ? F75State.fields[0].input : "fixed";
+    property <bool> custom-lighting: root.lighting-effect == "custom";
+    changed device => { root.tab-index = 0; }
+
+    callback dismiss-discovery();
+    callback close-window();
+    callback minimize-window();
+    callback maximize-window();
+    changed v6-present => { if !root.v6-present && root.device == 1 { root.device = 0; } }
+    changed f75-present => { if !root.f75-present && root.device == 2 { root.device = 0; } }
+    if !root.bench: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: 64px;
+        background: Mineral.bar;
+        WindowMoveArea { width: parent.width; height: parent.height; }
+        for control[index] in [#ff5f57, #febc2e, #28c840]: hit := TouchArea {
+            x: 14px + index * 24px;
+            y: 20px;
+            width: 24px;
+            height: 24px;
+            accessible-role: button;
+            accessible-label: index == 0 ? "Fechar" : index == 1 ? "Minimizar" : "Maximizar ou restaurar";
+            accessible-action-default => { self.clicked(); }
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: control.darker(0.16);
+                background: hit.pressed ? control.darker(0.20) : control;
+                if hit.has-hover: Text {
+                    text: index == 0 ? "×" : index == 1 ? "−" : "↗";
+                    color: #252421;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+            clicked => {
+                if index == 0 { root.close-window(); }
+                if index == 1 { root.minimize-window(); }
+                if index == 2 { root.maximize-window(); }
+            }
+        }
+        MineralTitle { x: 100px; y: 19px; text: "KittyHub"; font-size: 21px; }
+        Text { x: parent.width - 128px; y: 23px; text: "Periféricos"; color: Mineral.muted; font-size: 14px; }
+        Rectangle { y: 63px; width: parent.width; height: 1px; background: #363d38; }
+    }
+    if !root.bench && root.device == 0: ScrollView {
+        x: 0px;
+        y: 64px;
+        width: root.width;
+        height: root.height - 64px;
+        content-width: self.visible-width;
+        content-height: root.discovery != 0 ? 510px : root.v6-present || root.f75-present ? 540px : 390px;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            property <bool> overview: root.discovery == 0 && (root.v6-present || root.f75-present);
+            property <bool> waiting: root.discovery == 0 && !self.overview;
+            if self.waiting: Rectangle {
+                y: 113px;
+                width: 160px;
+                height: 160px;
+                Image { source: @image-url("assets/scan.svg"); width: parent.width; height: parent.height; }
+                // Position the arc directly so it animates on the software renderer.
+                for segment in 28: Rectangle {
+                    property <angle> phase: (root.scan-angle + segment * 3.33 - 90) * 1deg;
+                    width: 3.2px;
+                    height: 3.2px;
+                    x: parent.width / 2 + Math.cos(self.phase) * 38.4px - self.width / 2;
+                    y: parent.height / 2 + Math.sin(self.phase) * 38.4px - self.height / 2;
+                    border-radius: 1.6px;
+                    background: Mineral.accent;
+                }
+            }
+            if root.discovery != 0: Image {
+                y: 69px;
+                width: root.discovery == 1 ? 160px : 330px;
+                height: 218px;
+                source: root.discovery == 1 ? @image-url("assets/v6.svg") : @image-url("assets/f75.svg");
+                image-fit: contain;
+            }
+            if root.discovery != 0: Text {
+                y: 288px;
+                text: "Periférico detectado";
+                color: Mineral.accent;
+                font-size: 15px;
+            }
+            MineralTitle {
+                y: root.discovery != 0 ? 320px : parent.overview ? 30px : 285px;
+                text: root.discovery == 1 ? "Attack Shark V6" : root.discovery == 2 ? "AULA F75 Tri Mode"
+                    : parent.overview ? "Seus periféricos" : "Aguardando conexão";
+                font-size: parent.overview ? 34px : 38px;
+            }
+            Text {
+                y: root.discovery != 0 ? 378px : parent.overview ? 79px : 344px;
+                text: root.discovery != 0 ? "Conectado via dongle 2,4 GHz"
+                    : root.v6-present && root.f75-present ? "2 conectados"
+                    : root.v6-present || root.f75-present ? "1 conectado"
+                    : "Conecte o dongle ou o cabo de um periférico compatível.";
+                color: Mineral.muted;
+                font-size: 16px;
+            }
+            if root.discovery != 0: HorizontalLayout {
+                y: 441px;
+                width: 380px;
+                height: 44px;
+                spacing: 16px;
+                MineralAction { label: "Configurar agora"; primary: true; clicked => { root.device = root.discovery; root.dismiss-discovery(); } }
+                MineralAction { label: "Configurar depois"; clicked => { root.dismiss-discovery(); } }
+            }
+            if self.overview: HorizontalLayout {
+                y: 128px;
+                height: 390px;
+                width: min(parent.width - 56px, root.v6-present && root.f75-present ? 824px : 400px);
+                spacing: 24px;
+                if root.v6-present: DeviceCard {
+                    label: "Attack Shark V6";
+                    summary: root.battery-value + (root.active-dpi != "" ? " · " + root.active-dpi + " DPI" : "");
+                    art: @image-url("assets/v6.svg");
+                    art-width: 150px;
+                    clicked => { root.device = 1; }
+                }
+                if root.f75-present: DeviceCard {
+                    label: "AULA F75 Tri Mode";
+                    summary: "Iluminação · " + (root.custom-lighting ? "Personalizado" : root.lighting-effect == "neon" ? "Neon" : "Cor fixa");
+                    art: @image-url("assets/f75.svg");
+                    art-width: 330px;
+                    clicked => { root.device = 2; }
+                }
+            }
+        }
+    }
+    in property <string> battery-value: "Aguardando leitura";
+    in property <string> active-dpi;
     in property <string> battery-status: "Bateria: aguardando leitura";
     in property <string> status: "Procurando o receptor do V6…";
     in property <[StageRow]> stages;
@@ -230,7 +577,276 @@ export component KittyHubWindow inherits Window {
     in-out property <bool> dpi-edited;
     callback choose-dpi(int, string);
     callback apply-changes();
-    HorizontalLayout {
+    if !root.bench && root.device != 0: detail := ScrollView {
+        x: 0px;
+        y: 64px;
+        width: root.width;
+        height: root.height - 64px;
+        content-width: max(self.visible-width, 1000px);
+        content-height: max(self.visible-height, 676px);
+        canvas := Rectangle {
+            x: 0px;
+            y: 0px;
+            width: detail.content-width;
+            height: detail.content-height;
+            property <length> right-width: root.mouse ? 292px : 211px;
+            property <length> main-width: self.width - 320px - self.right-width - 23px;
+            Text {
+                x: 40px;
+                y: 31px;
+                text: "‹  Periféricos";
+                color: Mineral.muted;
+                font-size: 15px;
+                TouchArea { clicked => { root.device = 0; } }
+            }
+            MineralTitle { x: 40px; y: 68px; text: root.mouse ? "Attack Shark V6" : "AULA F75 Tri Mode"; font-size: 34px; }
+            Text { x: 41px; y: 117px; color: Mineral.accent; font-size: 14px; text: "Conectado · Dongle 2,4 GHz"; }
+            for tab[index] in (root.mouse ? ["Desempenho", "Sensor", "Energia"] : ["Iluminação", "Comportamento", "Remapeamento"]): MineralPill {
+                x: 40px;
+                y: 173px + index * 53px;
+                width: 212px;
+                label: tab;
+                selected: root.tab-index == index;
+                navigation: true;
+                clicked => { root.tab-index = index; }
+            }
+
+            if root.mouse: Rectangle {
+                x: 280px;
+                y: 164px;
+                width: canvas.main-width;
+                height: 385px;
+                background: Mineral.card;
+                border-radius: 17px;
+                if root.tab-index == 0: Rectangle {
+                    x: 24px;
+                    y: 21px;
+                    width: parent.width - 48px;
+                    height: parent.height - 42px;
+                    MineralTitle { x: 0px; y: 0px; text: "Estágios de DPI"; font-size: 21px; }
+                    Text { x: 0px; y: 42px; color: Mineral.muted; text: "Estágio ativo"; font-size: 14px; }
+                    HorizontalLayout {
+                        x: 0px;
+                        y: 69px;
+                        width: parent.width - 19px;
+                        height: 84px;
+                        spacing: 12px;
+                        for stage[index] in root.stages: VerticalLayout {
+                            spacing: 4px;
+                            MineralPill {
+                                label: "" + stage.number;
+                                enabled: stage.enabled && !root.busy;
+                                selected: root.selected-stage == stage.number;
+                                clicked => { root.selected-stage = stage.number; }
+                            }
+                            MineralInput {
+                                value: stage.input;
+                                selected: root.selected-stage == stage.number;
+                                enabled: stage.enabled && !root.busy;
+                                plain: true;
+                                edited(value) => { root.choose-dpi(index, value); }
+                            }
+                        }
+                    }
+                    Rectangle { x: 0px; y: 170px; width: parent.width; height: 1px; background: #363d38; }
+                    MineralTitle { x: 0px; y: 197px; text: "Polling rate"; font-size: 21px; }
+                    HorizontalLayout {
+                        x: 0px;
+                        y: 242px;
+                        width: parent.width - 23px;
+                        height: 36px;
+                        spacing: 14px;
+                        for rate in root.polling-options: MineralPill {
+                            label: rate + " Hz";
+                            selected: root.selected-polling == rate;
+                            enabled: root.stages.length > 0 && !root.busy;
+                            clicked => { root.selected-polling = rate; }
+                        }
+                    }
+                }
+                if root.tab-index == 1: VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    alignment: start;
+                    MineralTitle { text: "Sensor"; font-size: 21px; }
+                    MineralPill { label: "Angle Snap"; selected: root.selected-angle; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-angle = !root.selected-angle; } }
+                    MineralPill { label: "Ripple Control"; selected: root.selected-ripple; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-ripple = !root.selected-ripple; } }
+                    Text { text: "Resposta (ms)"; color: Mineral.muted; }
+                    MineralInput { value <=> root.input-key; enabled: !root.busy && root.stages.length > 0; }
+                }
+                if root.tab-index == 2: VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    alignment: start;
+                    MineralTitle { text: "Energia"; font-size: 21px; }
+                    Text { text: "Sleep (min)"; color: Mineral.muted; }
+                    MineralInput { value <=> root.input-sleep; enabled: !root.busy && root.stages.length > 0; }
+                    Text { text: "Deep Sleep (min)"; color: Mineral.muted; }
+                    MineralInput { value <=> root.input-deep-sleep; enabled: !root.busy && root.stages.length > 0; }
+                }
+            }
+            if root.mouse: Rectangle {
+                x: canvas.width - 332px;
+                y: 164px;
+                width: 292px;
+                height: 385px;
+                background: Mineral.card;
+                border-radius: 17px;
+                Image { y: 22px; source: @image-url("assets/v6.svg"); width: 155px; height: 206px; image-fit: contain; }
+                Text { x: 24px; y: 253px; text: "Bateria"; color: Mineral.muted; font-size: 14px; }
+                Text { x: 24px; y: 281px; width: parent.width - 48px; text: root.battery-value; color: Mineral.accent; font-size: 30px; font-weight: 600; wrap: word-wrap; }
+            }
+
+            if !root.mouse: Rectangle {
+                x: 280px;
+                y: 164px;
+                width: canvas.main-width + 6px;
+                height: 385px;
+                background: Mineral.card;
+                border-radius: 17px;
+                MineralTitle { x: 20px; y: 18px; text: root.tab-index == 0 ? "Iluminação" : root.tab-index == 1 ? "Comportamento" : "Remapeamento"; font-size: 21px; }
+                if root.tab-index == 0: HorizontalLayout {
+                    x: 20px;
+                    y: 61px;
+                    width: 312px;
+                    height: 36px;
+                    spacing: 10px;
+                    for mode[index] in ["Cor fixa", "Neon", "Personalizado"]: MineralPill {
+                        width: index == 0 ? 92px : index == 1 ? 70px : 128px;
+                        label: mode;
+                        selected: F75State.fields.length > 0 && F75State.fields[0].selected == index;
+                        enabled: !F75State.busy;
+                        clicked => { F75State.edit(0, mode); }
+                    }
+                }
+                if root.tab-index == 0: LightingMap {
+                    x: 30px;
+                    y: 128px;
+                    width: parent.width - 60px;
+                    effect: root.lighting-effect;
+                    fast: F75State.fields.length > 3 && F75State.fields[3].input == "4";
+                }
+                if root.tab-index != 0: VerticalLayout {
+                    x: 20px;
+                    y: 62px;
+                    width: parent.width - 40px;
+                    height: parent.height - 82px;
+                    alignment: start;
+                    spacing: 10px;
+                    for field[index] in F75State.fields: VerticalLayout {
+                        if (root.tab-index == 1 && index >= 4 && index <= 6) || (root.tab-index == 2 && index >= 7): VerticalLayout {
+                            spacing: 4px;
+                            Text { text: field.label; color: Mineral.muted; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for option[oi] in field.options: MineralPill {
+                                    label: option;
+                                    selected: oi == field.selected;
+                                    enabled: !F75State.busy;
+                                    clicked => { F75State.edit(index, option); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.mouse: Rectangle {
+                x: canvas.width - 251px;
+                y: 164px;
+                width: 211px;
+                height: 385px;
+                background: Mineral.card;
+                border-radius: 17px;
+                if root.tab-index == 0: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    MineralTitle { x: 18px; y: 20px; text: "Paleta"; font-size: 19px; }
+                    Text { x: 18px; y: 64px; text: root.custom-lighting ? "Tecla selecionada" : root.lighting-effect == "neon" ? "Velocidade" : "Cor fixa"; color: Mineral.muted; font-size: 13px; }
+                    if root.custom-lighting: Text { x: 18px; y: 88px; text: F75State.selected-key-label; color: Mineral.text; font-size: 20px; }
+                    if root.lighting-effect != "neon": Rectangle {
+                        x: 18px;
+                        y: 126px;
+                        width: 173px;
+                        height: 40px;
+                        border-radius: 8px;
+                        background: root.custom-lighting ? F75State.selected-preview-color : F75State.fixed-preview-color;
+                        TouchArea { enabled: root.custom-lighting && !F75State.busy; clicked => { F75State.color-keys(false, F75State.key-color); } }
+                    }
+                    if root.custom-lighting: MineralInput {
+                        x: 18px; y: 172px; width: 173px; value <=> F75State.key-color; enabled: !F75State.busy; plain: true;
+                        accepted(value) => { F75State.color-keys(false, value); }
+                    }
+                    if root.custom-lighting: MineralPill {
+                        x: 18px; y: 207px; width: 173px; height: 26px; label: "Definir cor da tecla"; enabled: !F75State.busy;
+                        clicked => { F75State.color-keys(false, F75State.key-color); }
+                    }
+                    if root.lighting-effect == "fixed" && F75State.fields.length > 2: MineralInput {
+                        x: 18px; y: 172px; width: 173px; value: F75State.fields[2].input; enabled: !F75State.busy; plain: true;
+                        edited(value) => { F75State.edit(2, value); }
+                    }
+                    if root.lighting-effect == "neon" && F75State.fields.length > 3: HorizontalLayout {
+                        x: 18px; y: 112px; width: 173px; height: 36px; spacing: 8px;
+                        for speed[index] in F75State.fields[3].options: MineralPill {
+                            label: speed; selected: F75State.fields[3].selected == index; enabled: !F75State.busy;
+                            clicked => { F75State.edit(3, speed); }
+                        }
+                    }
+                    Text { x: 18px; y: 235px; text: "Brilho"; color: Mineral.muted; font-size: 14px; }
+                    HorizontalLayout {
+                        x: 18px; y: 263px; width: 132px; height: 36px; spacing: 8px;
+                        for brightness[index] in ["Baixo", "Alto"]: MineralPill {
+                            label: index == 0 ? "3" : "9";
+                            selected: F75State.fields.length > 1 && F75State.fields[1].selected == index;
+                            enabled: !F75State.busy;
+                            clicked => { F75State.edit(1, brightness); }
+                        }
+                    }
+                    if root.custom-lighting: MineralPill {
+                        x: 6px; y: 323px; width: 199px; label: "Usar em todas as teclas";
+                        navigation: true; enabled: !F75State.busy;
+                        clicked => { F75State.color-keys(true, F75State.key-color); }
+                    }
+                }
+            }
+            Rectangle { x: 40px; y: parent.height - 91px; width: parent.width - 80px; height: 1px; background: #363d38; }
+            Text {
+                x: 40px;
+                y: parent.height - 57px;
+                width: parent.width - 360px;
+                text: root.mouse ? (root.dirty && !root.busy ? "Alterações pendentes" : root.status) : F75State.status;
+                color: Mineral.muted;
+                font-size: 14px;
+                overflow: elide;
+            }
+            if root.mouse && root.stages.length == 0 && !root.busy: MineralPill {
+                x: parent.width - 340px; y: parent.height - 68px; width: 108px; label: "Atualizar";
+                clicked => { root.refresh(); }
+            }
+            if !root.mouse && F75State.can-confirm-awake: MineralPill {
+                x: parent.width - 435px; y: parent.height - 68px; width: 204px; label: "O teclado já está acordado";
+                clicked => { F75State.already-awake(); }
+            }
+            if !root.mouse && F75State.available && !F75State.has-settings && !F75State.can-confirm-awake && !F75State.busy: MineralPill {
+                x: parent.width - 435px; y: parent.height - 68px; width: 204px; label: "Aplicar base inicial";
+                selected: F75State.initialize; clicked => { F75State.initialize = !F75State.initialize; }
+            }
+            MineralAction {
+                x: parent.width - 220px;
+                y: parent.height - 70px;
+                width: 180px;
+                label: "Aplicar";
+                primary: true;
+                enabled: root.mouse ? (!root.busy && root.dirty && root.stages.length > 0)
+                    : (F75State.available && !F75State.busy && (F75State.has-settings || F75State.initialize));
+                clicked => { if root.mouse { root.apply-changes(); } else { F75State.apply(); } }
+            }
+        }
+    }
+    if root.bench: HorizontalLayout {
+        x: 0px;
+        width: root.width;
+        y: 0px;
+        height: root.height - self.y;
         padding: 10px;
         spacing: 10px;
         Rectangle {
@@ -349,4 +965,3 @@ export component KittyHubWindow inherits Window {
         }
     }
 }
-
