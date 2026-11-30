@@ -11,7 +11,7 @@ use std::{
 };
 
 slint::include_modules!();
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[path = "f75_window.rs"]
 mod f75_window;
 
@@ -165,6 +165,7 @@ pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade()
                 && !ui.get_v6_present()
                 && !ui.get_f75_present()
+                && !ui.get_g304_present()
                 && !ui.window().is_minimized()
             {
                 ui.set_scan_angle((started.elapsed().as_secs_f32() * 200.0) % 360.0);
@@ -174,17 +175,6 @@ pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
     let discovery_timer = Timer::default();
     if !bench {
         let state = Rc::new(RefCell::new(Discovery::default()));
-        let weak = ui.as_weak();
-        let acknowledged = Rc::clone(&state);
-        ui.on_dismiss_discovery(move || {
-            if let Some(ui) = weak.upgrade() {
-                let mut state = acknowledged.borrow_mut();
-                if let Some(device) = state.pending() {
-                    state.acknowledge(device);
-                    ui.set_discovery(0);
-                }
-            }
-        });
         poll_devices(&ui, &mut state.borrow_mut());
         let weak = ui.as_weak();
         discovery_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
@@ -197,14 +187,25 @@ pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
             }
         });
     }
-    #[cfg(target_os = "windows")]
-    f75_window::register(&ui);
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let f75_monitor = f75_window::register(&ui);
+    let apply_worker = register_device_scan(&ui, move |api| {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        return f75_monitor.responded(api);
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            let _ = api;
+            Ok(false)
+        }
+    });
     ui.set_polling_options(ModelRc::from(Rc::new(VecModel::from(
         PollingRate::SUPPORTED_HZ.map(i32::from).to_vec(),
     ))));
     let weak = ui.as_weak();
     ui.on_refresh(move || {
-        if let Some(ui) = weak.upgrade() {
+        if let Some(ui) = weak.upgrade()
+            && (!bench || (!ui.get_g304_busy() && !ui.get_bench_scanning()))
+        {
             request(&ui, None);
         }
     });
@@ -223,7 +224,9 @@ pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
     });
     let weak = ui.as_weak();
     ui.on_apply_changes(move || {
-        if let Some(ui) = weak.upgrade() {
+        if let Some(ui) = weak.upgrade()
+            && (!bench || (!ui.get_g304_busy() && !ui.get_bench_scanning()))
+        {
             match Changes::from_window(&ui) {
                 Ok(changes) => request(&ui, Some(changes)),
                 Err(error) => ui.set_status(error.into()),
@@ -235,16 +238,21 @@ pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     reconnect.start(TimerMode::Repeated, Duration::from_secs(3), move || {
         if let Some(ui) = weak.upgrade() {
-            if ui.get_status() == DISCONNECTED {
+            if !bench && ui.get_status() == DISCONNECTED {
                 request(&ui, None);
             }
         }
     });
+    if bench {
+        watch_battery(&ui);
+        let result = ui.run();
+        if let Some(worker) = apply_worker.borrow_mut().take() {
+            let _ = worker.join();
+        }
+        return result;
+    }
     request(&ui, None);
     watch_battery(&ui);
-    if bench {
-        return ui.run();
-    }
 
     ui.window().set_size(LogicalSize::new(1200.0, 740.0));
     ui.show()?;
@@ -266,7 +274,248 @@ pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
             (display.height * 0.88).clamp(420.0, 740.0),
         ));
     });
-    slint::run_event_loop()
+    let result = slint::run_event_loop();
+    if let Some(worker) = apply_worker.borrow_mut().take() {
+        let _ = worker.join();
+    }
+    result
+}
+
+struct G304Changes {
+    dpi: Option<u16>,
+    hz: Option<u16>,
+    onboard: bool,
+    stages: Vec<(usize, u16)>,
+}
+
+fn register_device_scan(
+    ui: &KittyHubWindow,
+    f75_responded: impl Fn(&hidapi::HidApi) -> Result<bool, String> + Clone + Send + 'static,
+) -> Rc<RefCell<Option<std::thread::JoinHandle<()>>>> {
+    let weak = ui.as_weak();
+    let weak_scan = weak.clone();
+    let manual_probe = f75_responded.clone();
+    ui.on_bench_scan(move || {
+        if let Some(ui) = weak_scan.upgrade()
+            && can_scan_bench(&ui)
+        {
+            scan_bench(&ui, None, manual_probe.clone());
+        }
+    });
+    let worker = Rc::new(RefCell::new(None::<std::thread::JoinHandle<()>>));
+    let apply_worker = worker.clone();
+    let apply_probe = f75_responded.clone();
+    ui.on_g304_apply(move |input, rate, onboard, stage_index| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !can_scan_bench(&ui) {
+            return;
+        }
+        let edit_dpi = if onboard {
+            stage_index >= 0
+        } else {
+            input.trim() != ui.get_g304_dpi().to_string()
+        };
+        let value = if edit_dpi {
+            let Some(dpi) = input
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .and_then(|dpi| kittyhub::g304::validate_dpi(dpi).ok())
+            else {
+                ui.set_g304_message("Escolha um DPI de 200 a 12.000, em passos de 50.".into());
+                return;
+            };
+            Some(dpi)
+        } else {
+            None
+        };
+        let stages = if !onboard {
+            Vec::new()
+        } else if ui.get_bench() {
+            value
+                .map(|dpi| (stage_index as usize, dpi))
+                .into_iter()
+                .collect()
+        } else {
+            ui.get_g304_public_stages()
+                .iter()
+                .filter(|stage| stage.dpi != stage.original)
+                .map(|stage| (stage.index as usize, stage.dpi as u16))
+                .collect()
+        };
+        let dpi = value.filter(|_| !onboard);
+        let hz = u16::try_from(rate).ok().filter(|&rate| rate != 0);
+        if let Some(previous) = apply_worker.borrow_mut().take() {
+            let _ = previous.join();
+        }
+        ui.set_g304_message("Aplicando ajustes…".into());
+        *apply_worker.borrow_mut() = Some(scan_bench(
+            &ui,
+            Some(G304Changes {
+                dpi,
+                hz,
+                onboard,
+                stages,
+            }),
+            apply_probe.clone(),
+        ));
+    });
+    let weak = ui.as_weak();
+    ui.on_g304_choose_stage(move |row, dpi| {
+        if let Some(ui) = weak.upgrade() {
+            let model = ui.get_g304_public_stages();
+            if let Some(mut stage) = model.row_data(row as usize) {
+                stage.dpi = dpi;
+                model.set_row_data(row as usize, stage);
+                ui.set_g304_stages_edited(model.iter().any(|stage| stage.dpi != stage.original));
+            }
+        }
+    });
+    if ui.get_bench() {
+        scan_bench(ui, None, f75_responded);
+    }
+    worker
+}
+
+fn can_scan_bench(ui: &KittyHubWindow) -> bool {
+    !ui.get_bench_scanning()
+        && !ui.get_g304_busy()
+        && !ui.get_busy()
+        && !ui.global::<F75State>().get_busy()
+}
+
+fn scan_bench(
+    ui: &KittyHubWindow,
+    changes: Option<G304Changes>,
+    f75_responded: impl FnOnce(&hidapi::HidApi) -> Result<bool, String> + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    ui.set_g304_busy(changes.is_some());
+    ui.set_bench_scanning(true);
+    let weak = ui.as_weak();
+    let bench = ui.get_bench();
+    // The completion runs on the event loop. The UI busy flag is also used to
+    // serialize scans and writes, so no device request can queue behind another.
+    std::thread::spawn(move || {
+        let applying = changes.is_some();
+        let result = hidapi::HidApi::new().map(|api| {
+            let (status, message) = match kittyhub::g304::Mouse::connect(&api) {
+                Ok(Some(mouse)) => {
+                    let message = changes.map(|changes| {
+                        match mouse.apply(changes.dpi, changes.hz, changes.onboard, &changes.stages)
+                        {
+                            Ok(())
+                                if changes.onboard
+                                    && (!changes.stages.is_empty() || changes.hz.is_some()) =>
+                            {
+                                "Ajustes confirmados no Slot 1.".into()
+                            }
+                            Ok(()) => "Ajustes confirmados pelo G304.".into(),
+                            Err(error) => error,
+                        }
+                    });
+                    match mouse.read() {
+                        Ok(status) => (Some(status), message),
+                        Err(error) => (None, Some(error)),
+                    }
+                }
+                Ok(None) => (None, applying.then(|| "O G304 foi desconectado.".into())),
+                Err(error) => (None, Some(format!("Receptor Logitech: {error}"))),
+            };
+            let other_devices = (bench && !applying).then(|| {
+                let v6 = Mouse::connect()
+                    .ok()
+                    .flatten()
+                    .and_then(|mouse| mouse.read_profile().ok());
+                (v6, f75_responded(&api))
+            });
+            (other_devices, status, message)
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_g304_busy(false);
+            let Ok((other_devices, status, message)) = result else {
+                ui.set_g304_message("Falha ao enumerar dispositivos HID.".into());
+                ui.set_bench_scanning(false);
+                return;
+            };
+            if let Some((v6, f75)) = other_devices {
+                let was_v6 = ui.get_v6_present();
+                ui.set_v6_present(v6.is_some());
+                if let Some(profile) = v6 {
+                    if !was_v6 {
+                        show_profile(&ui, Some(profile));
+                        ui.set_status("V6 conectado via dongle.".into());
+                    }
+                } else if was_v6 {
+                    show_profile(&ui, None);
+                }
+                match f75 {
+                    Ok(present) => {
+                        ui.set_f75_present(present);
+                        ui.set_bench_f75_message("".into());
+                    }
+                    Err(error) => {
+                        ui.set_f75_present(false);
+                        ui.set_bench_f75_message(format!("F75: {error}").into());
+                    }
+                }
+            }
+            let was_g304 = ui.get_g304_present();
+            if !applying && (bench || !was_g304 || !ui.get_g304_receiver()) {
+                ui.set_g304_present(status.is_some() && (bench || ui.get_g304_receiver()));
+            }
+            if let Some(status) = status {
+                ui.set_g304_name(status.name.into());
+                ui.set_g304_dpi(i32::from(status.dpi));
+                ui.set_g304_battery(status.battery.map_or(-1, i32::from));
+                ui.set_g304_polling(status.polling_hz.map_or(0, i32::from));
+                ui.set_g304_host_dpi(i32::from(status.dpi));
+                ui.set_g304_has_125(status.polling_options.contains(&125));
+                ui.set_g304_has_250(status.polling_options.contains(&250));
+                ui.set_g304_has_500(status.polling_options.contains(&500));
+                ui.set_g304_has_1000(status.polling_options.contains(&1000));
+                let rates = status.polling_options.into_iter().map(i32::from);
+                if !ui.get_g304_rates().iter().eq(rates.clone()) {
+                    ui.set_g304_rates(ModelRc::from(Rc::new(VecModel::from(
+                        rates.collect::<Vec<_>>(),
+                    ))));
+                }
+                ui.set_g304_mode_known(status.onboard.is_some());
+                if let Some(onboard) = status.onboard {
+                    ui.set_g304_onboard(onboard);
+                    ui.set_g304_current_onboard(onboard);
+                }
+                ui.set_g304_stages(ModelRc::from(Rc::new(VecModel::from(
+                    status.stages.map(i32::from).to_vec(),
+                ))));
+                let mut rows: Vec<_> = status
+                    .stages
+                    .into_iter()
+                    .enumerate()
+                    .filter(|&(_, dpi)| kittyhub::g304::validate_dpi(dpi).is_ok())
+                    .map(|(index, dpi)| G304StageRow {
+                        index: index as i32,
+                        dpi: i32::from(dpi),
+                        original: i32::from(dpi),
+                    })
+                    .collect();
+                rows.sort_by_key(|stage| stage.dpi);
+                ui.set_g304_public_stages(ModelRc::from(Rc::new(VecModel::from(rows))));
+                ui.set_g304_stages_edited(false);
+                ui.set_g304_selected_stage(-1);
+                ui.set_g304_selected_rate(0);
+                ui.set_g304_firmware(status.firmware.join(" · ").into());
+                if !bench || !was_g304 || applying {
+                    ui.set_g304_input(status.dpi.to_string().into());
+                }
+            }
+            if let Some(message) = message {
+                ui.set_g304_message(message.into());
+            } else if !was_g304 || !ui.get_g304_present() {
+                ui.set_g304_message("".into());
+            }
+            ui.set_bench_scanning(false);
+        });
+    })
 }
 
 fn poll_devices(ui: &KittyHubWindow, state: &mut Discovery) {
@@ -276,15 +525,19 @@ fn poll_devices(ui: &KittyHubWindow, state: &mut Discovery) {
     state.update(
         api.device_list()
             .map(|info| (info.vendor_id(), info.product_id())),
-        cfg!(target_os = "windows"),
+        cfg!(any(target_os = "windows", target_os = "linux")),
     );
     ui.set_v6_present(state.contains(Device::V6));
     ui.set_f75_present(state.contains(Device::F75));
-    ui.set_discovery(match state.pending() {
-        Some(Device::V6) => 1,
-        Some(Device::F75) => 2,
-        None => 0,
-    });
+    let receiver = api
+        .device_list()
+        .any(|info| (info.vendor_id(), info.product_id()) == (0x046d, 0xc53f));
+    ui.set_g304_receiver(receiver);
+    if !receiver {
+        ui.set_g304_present(false);
+    } else if !ui.get_g304_present() {
+        ui.invoke_bench_scan();
+    }
 }
 
 fn watch_battery(ui: &KittyHubWindow) {
@@ -437,8 +690,12 @@ fn show_profile(ui: &KittyHubWindow, profile: Option<Profile>) {
                 input: input.clone().into(),
                 original: input.into(),
                 hint: hint.into(),
+                slider_dpi: i32::from(profile.dpi_bounds(stage).map_or(50, |bounds| bounds.0)),
             });
         }
+    }
+    if !ui.get_bench() {
+        rows.sort_by_key(|stage| (!stage.enabled, stage.slider_dpi));
     }
     ui.set_stages(ModelRc::from(Rc::new(VecModel::from(rows))));
     let active_dpi = profile.as_ref().and_then(|p| p.dpi(active as u8));

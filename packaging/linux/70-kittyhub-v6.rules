@@ -1,2 +1,5 @@
 # Give the active desktop session access to the V6 configuration interface.
 SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="1d57", ENV{ID_MODEL_ID}=="fa60", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"
+# Bench configuration collections for F75 and the Logitech Lightspeed receiver.
+SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="3554", ENV{ID_MODEL_ID}=="fa09", ENV{ID_USB_INTERFACE_NUM}=="01", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="046d", ENV{ID_MODEL_ID}=="c53f", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"

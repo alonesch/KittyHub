@@ -558,16 +558,24 @@ pub enum Power {
     Awake,
 }
 
-pub fn power_event(report: &[u8]) -> Option<Power> {
+fn event_payload(report: &[u8]) -> Option<&Report> {
     let report: &Report = report.get(..20)?.try_into().ok()?;
-    let [0x13, 0x0a, 1, 0, 4, 2, status, ..] = *report else {
-        return None;
-    };
     let mut checked = *report;
     checksum(&mut checked);
-    if checked != *report {
-        return None;
+    (checked == *report).then_some(report)
+}
+
+pub fn battery_event(report: &[u8]) -> Option<u8> {
+    match *event_payload(report)? {
+        [0x13, 0x0a, 1, 0, 4, 5, percent @ 0..=100, ..] => Some(percent),
+        _ => None,
     }
+}
+
+pub fn power_event(report: &[u8]) -> Option<Power> {
+    let [0x13, 0x0a, 1, 0, 4, 2, status, ..] = *event_payload(report)? else {
+        return None;
+    };
     match status {
         0 => Some(Power::Sleeping),
         1 => Some(Power::Awake),
@@ -575,14 +583,14 @@ pub fn power_event(report: &[u8]) -> Option<Power> {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 type PowerSnapshot = Option<(std::ffi::CString, Power)>;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Clone, Default)]
 pub struct PowerMonitor(std::sync::Arc<std::sync::Mutex<PowerSnapshot>>);
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 impl PowerMonitor {
     pub fn start() -> Self {
         use std::time::Duration;
@@ -613,6 +621,59 @@ impl PowerMonitor {
             }
         });
         monitor
+    }
+
+    pub fn responded(&self, api: &hidapi::HidApi) -> Result<bool, String> {
+        use std::time::{Duration, Instant};
+
+        let has_receiver = api
+            .device_list()
+            .any(|device| device.vendor_id() == 0x3554 && device.product_id() == 0xfa09);
+        if !has_receiver {
+            return Ok(false);
+        }
+        let (info, length) = configuration_collection(api)?;
+        if self.power(info.path()) == Power::Awake {
+            return Ok(true);
+        }
+        let device = info.open_device(api).map_err(|error| error.to_string())?;
+        let mut query = [0; 20];
+        query[..3].copy_from_slice(&[0x13, 0x05, 1]);
+        checksum(&mut query);
+        #[cfg(target_os = "windows")]
+        {
+            let output = windows::open(info.path(), true)?;
+            let mut buffer = vec![0; length];
+            buffer[..query.len()].copy_from_slice(&query);
+            windows::send(&output, &buffer).map_err(|error| error.to_string())?;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if device.write(&query).map_err(|error| error.to_string())? != length {
+                return Err("Consulta de bateria enviada parcialmente.".into());
+            }
+        }
+
+        let deadline = Instant::now() + Duration::from_millis(450);
+        let mut response = [0; 256];
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            let count = device
+                .read_timeout(&mut response, remaining.as_millis().max(1) as i32)
+                .map_err(|error| error.to_string())?;
+            if count == 0 {
+                break;
+            }
+            if battery_event(&response[..count]).is_some() {
+                let mut state = self.0.lock().unwrap();
+                if let Some((path, power)) = state.as_mut()
+                    && path.as_c_str() == info.path()
+                {
+                    *power = Power::Awake;
+                }
+                return Ok(true);
+            }
+        }
+        Ok(self.power(info.path()) == Power::Awake)
     }
 
     fn power(&self, path: &std::ffi::CStr) -> Power {
@@ -646,7 +707,25 @@ fn configuration_collection(api: &hidapi::HidApi) -> Result<(&hidapi::DeviceInfo
     selected.ok_or_else(|| "Conecte o dongle de 2,4 GHz do F75.".into())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(target_os = "linux")]
+fn configuration_collection(api: &hidapi::HidApi) -> Result<(&hidapi::DeviceInfo, usize), String> {
+    let mut interfaces = api.device_list().filter(|device| {
+        device.vendor_id() == 0x3554
+            && device.product_id() == 0xfa09
+            && device.interface_number() == 1
+            && device.usage_page() == 0xff02
+            && device.usage() == 2
+    });
+    let info = interfaces
+        .next()
+        .ok_or("Conecte o dongle de 2,4 GHz do F75.")?;
+    if interfaces.next().is_some() {
+        return Err("Conecte apenas um dongle F75 por vez.".into());
+    }
+    Ok((info, std::mem::size_of::<Report>()))
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn run(
     state: Value,
     reports: Vec<Report>,
@@ -662,7 +741,10 @@ pub fn run(
     let path = state_path()?;
     let api = hidapi::HidApi::new().map_err(|error| error.to_string())?;
     let (info, length) = configuration_collection(&api)?;
+    #[cfg(target_os = "windows")]
     let output = windows::open(info.path(), true)?;
+    #[cfg(target_os = "linux")]
+    let output = info.open_device(&api).map_err(|error| error.to_string())?;
     let mut buffer = vec![0; length];
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut previous = None;
@@ -690,7 +772,20 @@ pub fn run(
     std::thread::sleep(Duration::from_millis(150));
     for (index, report) in reports.iter().enumerate() {
         buffer[..report.len()].copy_from_slice(report);
-        windows::send(&output, &buffer).map_err(|error| {
+        #[cfg(target_os = "windows")]
+        let sent = windows::send(&output, &buffer).map_err(|error| error.to_string());
+        #[cfg(target_os = "linux")]
+        let sent = output
+            .write(&buffer)
+            .map_err(|error| error.to_string())
+            .and_then(|count| {
+                if count == buffer.len() {
+                    Ok(())
+                } else {
+                    Err("Relatório enviado parcialmente.".into())
+                }
+            });
+        sent.map_err(|error| {
             format!(
                 "Relatório {}/{} falhou. Revise a configuração antes de reaplicar: {error}",
                 index + 1,
@@ -712,15 +807,24 @@ pub fn run(
     Ok(state)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn state_path() -> Result<std::path::PathBuf, String> {
-    let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA indisponível.")?;
-    Ok(std::path::PathBuf::from(local)
-        .join("KittyHub")
-        .join("f75-settings.json"))
+    #[cfg(target_os = "windows")]
+    let local: std::path::PathBuf = std::env::var_os("LOCALAPPDATA")
+        .ok_or("LOCALAPPDATA indisponível.")?
+        .into();
+    #[cfg(target_os = "linux")]
+    let local = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+        })
+        .ok_or("Diretório de configuração indisponível.")?;
+    Ok(local.join("KittyHub").join("f75-settings.json"))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn load() -> Option<Value> {
     let path = state_path().ok()?;
     if path.with_extension("pending").exists() {
@@ -761,7 +865,7 @@ pub fn load() -> Option<Value> {
 }
 
 #[cfg(target_os = "windows")]
-mod windows {
+pub(crate) mod windows {
     use std::{
         ffi::CStr,
         io,

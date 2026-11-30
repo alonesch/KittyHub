@@ -406,3 +406,21 @@ fn remap_report_hash(state: &serde_json::Value) -> u64 {
             (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
         })
 }
+
+#[test]
+fn accepts_only_valid_f75_battery_reports_as_evidence_of_response() {
+    use kittyhub::f75::battery_event;
+
+    let report = [
+        0x13, 0x0a, 1, 0, 4, 5, 100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8c,
+    ];
+    assert_eq!(battery_event(&report), Some(100));
+    assert_eq!(battery_event(&report[..19]), None);
+    let mut corrupt = report;
+    corrupt[19] ^= 1;
+    assert_eq!(battery_event(&corrupt), None);
+    let ack = [
+        0x13, 5, 1, 0, 0x0a, 3, 0, 0, 0, 0, 0xcd, 1, 0, 0, 0, 0, 0, 0, 0, 0xf4,
+    ];
+    assert_eq!(battery_event(&ack), None);
+}
