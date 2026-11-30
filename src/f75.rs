@@ -129,13 +129,222 @@ fn valid_palette(palette: &Value) -> bool {
     })
 }
 
+pub const EFFECTS: &[(&str, &str, u8)] = &[
+    ("fixed", "Cor fixa", 0x01),
+    ("respire", "Respire", 0x02),
+    ("rainbow", "Rainbow", 0x03),
+    ("flash_away", "Flash_away", 0x04),
+    ("raindrops", "Raindrops", 0x05),
+    ("ripples_shining", "Ripples_shining", 0x07),
+    ("stars_twinkle", "Stars_twinkle", 0x08),
+    ("retro_snake", "Retro_snake", 0x0a),
+    ("neon", "Neon", 0x0b),
+    ("reaction", "Reaction", 0x0c),
+    ("sine_wave", "Sine_wave", 0x0d),
+    ("rotating_windmill", "Rotating windmill", 0x0f),
+    ("colorful_waterfall", "Colorful waterfall", 0x10),
+    ("blossoming", "Blossoming", 0x11),
+    ("custom", "Personalizado", 0x15),
+    ("off", "Desligado", 0x00),
+];
+
+// ID do efeito, índice no lote BASELINE e byte das opções de cor.
+pub const COLOURFUL_FIELDS: &[(u8, usize, usize)] = &[
+    (0x01, 5, 8),
+    (0x02, 5, 10),
+    (0x04, 5, 14),
+    (0x05, 5, 16),
+    (0x07, 6, 6),
+    (0x08, 6, 8),
+    (0x0a, 6, 12),
+    (0x0b, 6, 14),
+    (0x0c, 6, 16),
+    (0x0d, 6, 18),
+];
+
+const SPEED_FIELDS: &[(u8, usize, usize)] = &[
+    (0x02, 5, 10),
+    (0x03, 5, 12),
+    (0x04, 5, 14),
+    (0x05, 5, 16),
+    (0x07, 6, 6),
+    (0x08, 6, 8),
+    (0x0a, 6, 12),
+    (0x0b, 6, 14),
+    (0x0c, 6, 16),
+    (0x0d, 6, 18),
+    (0x0f, 7, 8),
+    (0x10, 7, 10),
+];
+
+pub fn supports_speed(effect: &str) -> bool {
+    EFFECTS
+        .iter()
+        .any(|&(key, _, code)| key == effect && SPEED_FIELDS.iter().any(|&(id, _, _)| id == code))
+}
+
+pub fn supports_colourful(effect: &str) -> bool {
+    EFFECTS.iter().any(|&(key, _, code)| {
+        key == effect && COLOURFUL_FIELDS.iter().any(|&(id, _, _)| id == code)
+    })
+}
+
 pub const KEYS: &[&str] = &["original", "F8", "F9", "PLAY", "CLICK", "DESKTOP", "COPY"];
-const LAYERS: &[&str] = &["f9", "fn1_f9", "fn2_f9", "tap_f9"];
+pub const LAYERS: &[&str] = &["f9", "fn1_f9", "fn2_f9", "tap_f9"];
+
+pub const REMAP_SLOTS: usize = 90;
+pub const F9_SLOT: usize = 60;
+
+fn key_slot(slot: usize) -> bool {
+    KEY_ROWS
+        .iter()
+        .flat_map(|row| row.iter())
+        .any(|&(key, _)| key == slot)
+}
+
+pub type RemapAction = (&'static str, &'static str, [u8; 4]);
+pub const REMAP_GROUPS: &[(&str, &[RemapAction])] = &[
+    ("Teclado", &[]),
+    (
+        "Mouse",
+        &[
+            ("CLICK", "Clique esquerdo", [0x01, 0x01, 0x01, 0x00]),
+            ("MOUSE_RIGHT", "Clique direito", [0x01, 0x02, 0x01, 0x00]),
+            ("MOUSE_MIDDLE", "Clique do meio", [0x01, 0x03, 0x01, 0x00]),
+            ("SCROLL_UP", "Rolar para cima", [0x01, 0x05, 0x01, 0x00]),
+            ("SCROLL_DOWN", "Rolar para baixo", [0x01, 0x04, 0x01, 0x00]),
+        ],
+    ),
+    (
+        "Multimídia",
+        &[
+            ("PLAY", "Reproduzir / pausar", [0x02, 0x00, 0x00, 0xcd]),
+            ("MEDIA_MUTE", "Silenciar", [0x02, 0x00, 0x00, 0xe2]),
+            ("MEDIA_STOP", "Parar", [0x02, 0x00, 0x00, 0xb7]),
+            ("MEDIA_PREV", "Faixa anterior", [0x02, 0x00, 0x00, 0xb6]),
+            ("MEDIA_NEXT", "Próxima faixa", [0x02, 0x00, 0x00, 0xb5]),
+            ("VOLUME_UP", "Aumentar volume", [0x02, 0x00, 0x00, 0xe9]),
+            ("VOLUME_DOWN", "Diminuir volume", [0x02, 0x00, 0x00, 0xea]),
+            ("BROWSER_HOME", "Página inicial", [0x02, 0x00, 0x02, 0x23]),
+            ("CALCULATOR", "Calculadora", [0x02, 0x00, 0x01, 0x92]),
+            ("MAIL", "E-mail", [0x02, 0x00, 0x01, 0x8a]),
+            ("MY_COMPUTER", "Meu computador", [0x02, 0x00, 0x01, 0x94]),
+            ("FAVORITES", "Favoritos", [0x02, 0x00, 0x02, 0x2a]),
+            (
+                "DISPLAY_BRIGHTNESS_UP",
+                "Aumentar brilho da tela",
+                [0x02, 0x00, 0x00, 0x6f],
+            ),
+            (
+                "DISPLAY_BRIGHTNESS_DOWN",
+                "Diminuir brilho da tela",
+                [0x02, 0x00, 0x00, 0x70],
+            ),
+        ],
+    ),
+    (
+        "Comandos",
+        &[
+            (
+                "CLOSE_WINDOW",
+                "Fechar janela (Alt+F4)",
+                [0x00, 0x04, 0x3d, 0x00],
+            ),
+            (
+                "LOCK_SESSION",
+                "Bloquear sessão (Win+L)",
+                [0x00, 0x08, 0x0f, 0x00],
+            ),
+            ("RUN_DIALOG", "Executar (Win+R)", [0x00, 0x08, 0x15, 0x00]),
+            ("ZOOM_IN", "Ampliar (Ctrl+=)", [0x00, 0x01, 0x2e, 0x00]),
+            ("ZOOM_OUT", "Reduzir (Ctrl+-)", [0x00, 0x01, 0x2d, 0x00]),
+            (
+                "DESKTOP",
+                "Mostrar área de trabalho",
+                [0x00, 0x08, 0x07, 0x00],
+            ),
+            ("SECURITY_SCREEN", "Ctrl+Alt+Del", [0x00, 0x05, 0x4c, 0x00]),
+            ("UNDO", "Desfazer (Ctrl+Z)", [0x00, 0x01, 0x1d, 0x00]),
+            ("SAVE", "Salvar (Ctrl+S)", [0x00, 0x01, 0x16, 0x00]),
+            ("DISABLED", "Desativar tecla", [0x00, 0x00, 0x00, 0x00]),
+            (
+                "LOCK_WINDOWS",
+                "Bloquear tecla Windows",
+                [0x07, 0x00, 0x00, 0x01],
+            ),
+            (
+                "LOCK_KEYBOARD",
+                "Bloquear teclado",
+                [0x07, 0x00, 0x00, 0x02],
+            ),
+            ("RESET", "Reset (F75)", [0x07, 0x00, 0x00, 0x04]),
+        ],
+    ),
+    (
+        "Combinações",
+        &[("COPY", "Ctrl+C", [0x00, 0x01, 0x00, 0x06])],
+    ),
+];
+
+fn physical_key_action(slot: usize) -> Option<[u8; 4]> {
+    key_slot(slot).then(|| {
+        std::array::from_fn(|index| {
+            let offset = slot * 4 + index;
+            DEFAULT_KEYMAP[offset / 14][5 + offset % 14]
+        })
+    })
+}
+
+pub fn combo_target(slot: usize) -> bool {
+    matches!(physical_key_action(slot), Some([0, 0, 0, 1..=255]))
+}
+
+pub fn combo_parts(action: &str) -> Option<(u8, usize)> {
+    let (mask, slot) = action.strip_prefix("combo:")?.split_once(':')?;
+    let mask = mask.parse::<u8>().ok()?;
+    let slot = slot.parse::<usize>().ok()?;
+    ((1..=15).contains(&mask) && combo_target(slot)).then_some((mask, slot))
+}
+
+fn key_action(action: &str) -> Option<[u8; 4]> {
+    if let Some((mask, slot)) = combo_parts(action) {
+        let mut key = physical_key_action(slot)?;
+        key[1] = mask;
+        return Some(key);
+    }
+    if let Some(slot) = action.strip_prefix("key:") {
+        return physical_key_action(slot.parse().ok()?);
+    }
+    match action {
+        "F8" => physical_key_action(54),
+        "F9" => physical_key_action(F9_SLOT),
+        _ => REMAP_GROUPS
+            .iter()
+            .flat_map(|(_, group)| group.iter())
+            .find_map(|&(key, _, bytes)| (key == action).then_some(bytes)),
+    }
+}
+
+fn valid_remaps(remaps: &Value) -> bool {
+    remaps.as_object().is_some_and(|layers| {
+        layers.iter().all(|(layer, keys)| {
+            LAYERS.contains(&layer.as_str())
+                && keys.as_object().is_some_and(|keys| {
+                    keys.iter().all(|(slot, action)| {
+                        slot.parse::<usize>().is_ok_and(key_slot)
+                            && action
+                                .as_str()
+                                .is_some_and(|action| key_action(action).is_some())
+                    })
+                })
+        })
+    })
+}
 
 pub fn defaults() -> Value {
     json!({
         "brightness": 3, "sleep": 5, "debounce": 2, "tap": 0,
-        "effect": "fixed", "neon_speed": 4, "color": "FF0000",
+        "effect": "fixed", "colourful": 0, "neon_speed": 4, "color": "FF0000",
         "f9": "F9", "fn1_f9": "original", "fn2_f9": "original", "tap_f9": "original",
         "f9_rgb": "000000", "f10_red": 0,
     })
@@ -144,13 +353,21 @@ pub fn defaults() -> Value {
 pub fn field_value(field: &str, input: &str) -> Result<Value, String> {
     let input = input.trim();
     let choices: &[u8] = match field {
-        "brightness" => &[3, 9],
-        "sleep" => &[0, 1, 4, 5],
-        "debounce" => &[1, 2],
-        "tap" => &[0, 125, 126, 127],
-        "neon_speed" => &[1, 4],
+        "colourful" => &[0, 1],
+        "brightness" => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        "sleep" => &[0, 1, 2, 3, 4, 5, 10, 15, 20],
+        "debounce" => &[1, 2, 3, 4, 5],
+        "tap" => {
+            return match input.parse::<u8>() {
+                Ok(value @ (0 | 10..=127)) => Ok(json!(value)),
+                _ => Err("Escolha Desligado ou um valor de 10 a 127.".into()),
+            };
+        }
+        "neon_speed" => &[0, 1, 2, 3, 4],
         "f10_red" => &[0, 255],
-        "effect" if ["fixed", "neon", "custom"].contains(&input) => return Ok(json!(input)),
+        "effect" if EFFECTS.iter().any(|&(key, _, _)| key == input) => {
+            return Ok(json!(input));
+        }
         "color" | "f9_rgb" => {
             let input = input.strip_prefix('#').unwrap_or(input);
             if input.len() == 6 && input.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -185,10 +402,22 @@ pub fn build_reports(
     changed: &[&str],
     initialize: bool,
 ) -> Result<Vec<Report>, String> {
-    let effect = state["effect"].as_str().unwrap();
-    if changed.contains(&"color") && effect != "fixed" {
-        return Err("A cor fixa requer o efeito fixed.".into());
+    if state
+        .get("remaps")
+        .is_some_and(|remaps| !valid_remaps(remaps))
+    {
+        return Err("Mapa local de teclas inválido.".into());
     }
+    let effect = state["effect"].as_str().unwrap();
+    let uses_colour_palette = supports_colourful(effect);
+    if changed.contains(&"color") && !uses_colour_palette {
+        return Err("Este efeito não permite escolher uma cor única.".into());
+    }
+    let effect_code = EFFECTS
+        .iter()
+        .find(|&&(key, _, _)| key == effect)
+        .map(|&(_, _, code)| code)
+        .ok_or("Efeito de iluminação inválido.")?;
     let custom = effect == "custom";
     if changed
         .iter()
@@ -201,6 +430,7 @@ pub fn build_reports(
         || changed.iter().any(|field| {
             [
                 "brightness",
+                "colourful",
                 "color",
                 "effect",
                 "f9_rgb",
@@ -212,22 +442,40 @@ pub fn build_reports(
     let mut reports = Vec::new();
     let number = |field: &str| state[field].as_u64().unwrap() as u8;
     if palette || changed.iter().any(|field| !LAYERS.contains(field)) {
-        reports.extend_from_slice(if custom || !palette {
+        reports.extend_from_slice(if !uses_colour_palette || !palette {
             &BASELINE[..11]
         } else {
             &BASELINE
         });
         reports[1][8] = number("debounce") - 1;
         reports[1][14] = u8::from(custom);
-        reports[1][15] = match effect {
-            "neon" => 0x0b,
-            "custom" => 0x15,
-            _ => 1,
-        };
+        reports[1][15] = effect_code;
         reports[2][13] = number("tap");
         reports[2][15] = number("sleep") * 2;
-        reports[5][7] = number("brightness");
-        reports[6][14] = (reports[6][14] & 0x0f) | (number("neon_speed") << 4);
+        if custom {
+            reports[5][7] = number("brightness");
+        } else if effect_code != 0 {
+            // Each effect uses a brightness byte followed by a speed/colour byte.
+            let offset = usize::from(effect_code) * 2;
+            reports[5 + offset / 14][5 + offset % 14] = number("brightness");
+        }
+        if let Some(&(_, report, byte)) = SPEED_FIELDS
+            .iter()
+            .find(|&&(code, _, _)| code == effect_code)
+        {
+            reports[report][byte] = (reports[report][byte] & 0x0f) | (number("neon_speed") << 4);
+        }
+        if let Some(&(_, report, byte)) = COLOURFUL_FIELDS
+            .iter()
+            .find(|&&(code, _, _)| code == effect_code)
+        {
+            let colour_mode = if state["colourful"].as_u64() == Some(1) {
+                0x07
+            } else {
+                0
+            };
+            reports[report][byte] = (reports[report][byte] & 0xf0) | colour_mode;
+        }
         if palette && custom {
             reports.extend_from_slice(&CUSTOM_LIGHTS);
             let colors = key_colors(state);
@@ -241,7 +489,7 @@ pub fn build_reports(
                     reports[11 + offset / 14][5 + offset % 14] = channel;
                 }
             }
-        } else if palette {
+        } else if palette && uses_colour_palette {
             reports[12][12..15].copy_from_slice(&rgb(&state["color"]));
         }
     }
@@ -262,20 +510,45 @@ pub fn build_reports(
                 }
             }
         }
-        let action = match state[layer].as_str().unwrap() {
-            "F8" => [0, 0, 0, 0x41],
-            "F9" => [0, 0, 0, 0x42],
-            "PLAY" => [2, 0, 0, 0xcd],
-            "CLICK" => [1, 1, 1, 0],
-            "DESKTOP" => [0, 8, 7, 0],
-            "COPY" => [0, 1, 0, 6],
-            _ => keymap[0x11][7..11].try_into().unwrap(),
-        };
-        keymap[0x11][7..11].copy_from_slice(&action);
+        if let Some(action) = state[layer].as_str().and_then(key_action) {
+            keymap[0x11][7..11].copy_from_slice(&action);
+        }
+        if let Some(keys) = state["remaps"][layer].as_object() {
+            for (slot, action) in keys {
+                let slot = slot
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&slot| key_slot(slot))
+                    .ok_or("Tecla de remapeamento inválida.")?;
+                let action = action
+                    .as_str()
+                    .and_then(key_action)
+                    .ok_or("Ação de remapeamento inválida.")?;
+                for (index, byte) in action.into_iter().enumerate() {
+                    let offset = slot * 4 + index;
+                    keymap[offset / 14][5 + offset % 14] = byte;
+                }
+            }
+        }
         reports.extend_from_slice(&keymap);
     }
     reports.iter_mut().for_each(checksum);
     Ok(reports)
+}
+
+pub fn factory_reset() -> Result<(Value, Vec<Report>), String> {
+    let mut state = defaults();
+    let mut reports = build_reports(&state, LAYERS, false)?;
+    let mut settings = BASELINE;
+    settings[1][15] = 0x0b; // Neon Stream
+    settings[5][8] = 0x47;
+    settings.iter_mut().for_each(checksum);
+    reports.extend_from_slice(&settings);
+
+    state["effect"] = "neon".into();
+    state["brightness"] = 9.into();
+    state["colourful"] = 1.into();
+    Ok((state, reports))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,8 +649,7 @@ fn configuration_collection(api: &hidapi::HidApi) -> Result<(&hidapi::DeviceInfo
 #[cfg(target_os = "windows")]
 pub fn run(
     state: Value,
-    changed: Vec<&'static str>,
-    initialize: bool,
+    reports: Vec<Report>,
     monitor: PowerMonitor,
     already_awake: &std::sync::atomic::AtomicBool,
     on_wait: impl Fn(Power),
@@ -387,7 +659,6 @@ pub fn run(
         sync::atomic::Ordering,
         time::{Duration, Instant},
     };
-    let reports = build_reports(&state, &changed, initialize)?;
     let path = state_path()?;
     let api = hidapi::HidApi::new().map_err(|error| error.to_string())?;
     let (info, length) = configuration_collection(&api)?;
@@ -457,8 +728,18 @@ pub fn load() -> Option<Value> {
     }
     let saved: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let mut state = defaults();
+    if saved.get("colourful").is_none() {
+        if let Some(level) = saved["fixed_colourful"].as_u64() {
+            state["colourful"] = field_value("colourful", &level.to_string()).ok()?;
+        }
+    }
     for (field, value) in saved.as_object()? {
-        if field == "key_colors" {
+        if field == "remaps" {
+            if !valid_remaps(value) {
+                return None;
+            }
+            state[field] = value.clone();
+        } else if field == "key_colors" {
             if !valid_palette(value) {
                 return None;
             }
@@ -469,6 +750,11 @@ pub fn load() -> Option<Value> {
                 .map(str::to_owned)
                 .unwrap_or_else(|| value.to_string());
             state[field] = field_value(field, &input).ok()?;
+        }
+    }
+    if state["effect"] == "neon" {
+        if let Some(level) = saved["neon_brightness"].as_u64() {
+            state["brightness"] = field_value("brightness", &level.to_string()).ok()?;
         }
     }
     Some(state)
