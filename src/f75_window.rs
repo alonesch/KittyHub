@@ -245,7 +245,7 @@ fn field_options(field: &str, options: &[(&str, &str)]) -> Vec<(SharedString, Sh
         .collect()
 }
 
-pub fn register(ui: &KittyHubWindow) {
+pub fn register(ui: &KittyHubWindow) -> f75::PowerMonitor {
     let panel = ui.global::<F75State>();
     {
         panel.on_valid_combo_key(|key| typed_combo_key(key.as_str()).is_some());
@@ -441,12 +441,13 @@ pub fn register(ui: &KittyHubWindow) {
         });
     }
     let weak = ui.as_weak();
+    let apply_monitor = monitor.clone();
     panel.on_apply(move || {
         if let Some(ui) = weak.upgrade() {
             let panel = ui.global::<F75State>();
             if let Err(error) = apply(
                 &ui,
-                monitor.clone(),
+                apply_monitor.clone(),
                 Arc::clone(&already_awake),
                 &palette.borrow(),
             ) {
@@ -455,6 +456,7 @@ pub fn register(ui: &KittyHubWindow) {
         }
     });
     panel.set_available(true);
+    monitor
 }
 
 fn show_fields(ui: &KittyHubWindow, state: serde_json::Value) {

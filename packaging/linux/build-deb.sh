@@ -44,8 +44,11 @@ cat > "$root/DEBIAN/postinst" <<'POSTINST'
 set -e
 if [ "$1" = configure ] && [ -d /run/udev ] && command -v udevadm >/dev/null; then
     udevadm control --reload-rules || true
-    udevadm trigger --action=change --subsystem-match=hidraw \
-        --property-match=ID_VENDOR_ID=1d57 --property-match=ID_MODEL_ID=fa60 || true
+    for device in 1d57:fa60 3554:fa09 046d:c53f; do
+        udevadm trigger --action=change --subsystem-match=hidraw \
+            --property-match="ID_VENDOR_ID=${device%:*}" \
+            --property-match="ID_MODEL_ID=${device#*:}" || true
+    done
 fi
 POSTINST
 chmod 755 "$root/DEBIAN/postinst"

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 248" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>Logitech G304 visto de cima</title>
+  <path id="carcaca" d="M80 11C68 11 44 21 30 31C23 38 19 63 16 89C12 120 11 150 17 177C23 207 42 232 66 238C75 241 85 241 94 238C118 232 137 207 143 177C149 150 148 120 144 89C141 63 137 38 130 31C116 21 92 11 80 11Z" fill="#232724" stroke="#cbd5ce" stroke-width="2"/>
+  <path id="clique-esquerdo" d="M72 12v86L14 123" stroke="#8d9a91" stroke-width="1.5"/>
+  <path id="clique-direito" d="M88 12v86l58 25" stroke="#8d9a91" stroke-width="1.5"/>
+  <path id="canal-central" d="M72 98v15a8 8 0 0 0 16 0V98" stroke="#8d9a91" stroke-width="1.5"/>
+  <rect id="scroll" x="75" y="41" width="10" height="38" rx="4" fill="#2b322d" stroke="#cbd5ce" stroke-width="1.5"/>
+  <path id="ranhuras-scroll" d="M77 47h6m-6 5h6m-6 5h6m-6 5h6m-6 5h6m-6 5h6" stroke="#8d9a91" stroke-width="1.2"/>
+  <rect id="botao-dpi" x="76" y="90" width="8" height="16" rx="4" stroke="#cbd5ce" stroke-width="1.4"/>
+  <circle id="led" cx="80" cy="113" r="1.8" fill="#8fc5a1"/>
+  <path id="lateral-frente" d="M17 87q-4 1-5 5l-2 19 4 2" stroke="#cbd5ce" stroke-width="1.5"/>
+  <path id="lateral-tras" d="M13 125l-4 2 1 26 4 2" stroke="#cbd5ce" stroke-width="1.5"/>
+</svg>

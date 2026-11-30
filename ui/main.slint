@@ -9,7 +9,10 @@ export struct StageRow {
     input: string,
     original: string,
     hint: string,
+    slider-dpi: int,
 }
+
+export struct G304StageRow { index: int, dpi: int, original: int }
 
 export struct F75Field {
     label: string,
@@ -454,9 +457,29 @@ component MineralTitle inherits Text {
     font-family: "Marcellus";
 }
 
+component DeviceMetric inherits HorizontalLayout {
+    in property <int> kind;
+    in property <string> value;
+    spacing: 5px;
+    alignment: start;
+    Image {
+        width: 17px;
+        height: 17px;
+        source: root.kind == 0 ? @image-url("assets/metric-battery.svg")
+            : root.kind == 1 ? @image-url("assets/metric-dpi.svg")
+            : root.kind == 2 ? @image-url("assets/metric-polling.svg")
+            : @image-url("assets/metric-light.svg");
+    }
+    Text { text: root.value; color: Mineral.accent; font-size: 13px; vertical-alignment: center; overflow: elide; }
+}
+
 component DeviceCard inherits Rectangle {
     in property <string> label;
     in property <string> summary;
+    in property <string> connection: "Dongle 2,4 GHz";
+    in property <string> battery;
+    in property <string> dpi;
+    in property <string> polling;
     in property <image> art;
     in property <length> art-width: 190px;
     callback clicked();
@@ -473,10 +496,17 @@ component DeviceCard inherits Rectangle {
         background: Mineral.bar;
         Image { source: root.art; width: min(parent.width - 24px, root.art-width); height: 210px; image-fit: contain; }
     }
-    MineralTitle { x: 24px; y: 261px; text: root.label; font-size: 23px; }
-    Text { x: 24px; y: 297px; text: "Dongle 2,4 GHz"; color: Mineral.muted; font-size: 13px; }
+    MineralTitle { x: 24px; y: 261px; text: root.label; width: parent.width - 32px; font-size: parent.width < 240px ? 18px : 23px; }
+    Text { x: 24px; y: 297px; text: root.connection; color: Mineral.muted; font-size: 13px; }
     Rectangle { x: 24px; y: 327px; width: parent.width - 48px; height: 1px; background: #363d38; }
-    Text { x: 24px; y: 346px; width: parent.width - 64px; text: root.summary; color: Mineral.accent; font-size: 14px; overflow: elide; }
+    HorizontalLayout {
+        x: 14px; y: 345px; width: max(0px, parent.width - 43px); height: 22px;
+        alignment: start; spacing: parent.width < 235px ? 4px : 9px;
+        if root.summary != "": DeviceMetric { kind: 3; value: root.summary; }
+        if root.battery != "": DeviceMetric { kind: 0; value: root.battery; }
+        if root.dpi != "": DeviceMetric { kind: 1; value: root.dpi; }
+        if root.polling != "": DeviceMetric { kind: 2; value: root.polling; }
+    }
     Text { x: parent.width - 43px; y: 343px; text: "›"; color: Mineral.accent; font-size: 20px; }
     animate background { duration: 135ms; easing: ease-out; }
     hit := TouchArea {
@@ -804,6 +834,19 @@ component MineralSlider inherits Rectangle {
     }
 }
 
+component MouseToggle inherits MineralPill {
+    Rectangle {
+        x: parent.width - 52px; y: 8px; width: 40px; height: 20px;
+        border-radius: 10px; background: root.selected ? Mineral.accent : #49524b;
+        Rectangle { x: root.selected ? 22px : 3px; width: 15px; height: 15px; border-radius: 7.5px; background: root.selected ? Mineral.bar : Mineral.muted; }
+    }
+}
+
+component MouseRadio inherits MineralPill {
+    label: (root.selected ? "◉  " : "○  ") + root.option;
+    in property <string> option;
+}
+
 component F75Slider inherits VerticalLayout {
     in property <int> field-index;
     in property <string> help;
@@ -1016,7 +1059,7 @@ component F75PublicDetail inherits Rectangle {
         height: root.page == 0 ? 300px : editor.preferred-height;
         background: Mineral.card;
         border-radius: 14px;
-        if root.page == 0: MineralTitle { x: 15px; y: 14px; text: "Iluminação"; font-size: 22px; }
+        if root.page == 0: Image { x: 15px; y: 15px; width: 22px; height: 22px; source: @image-url("assets/metric-light.svg"); accessible-label: "Iluminação"; }
         if root.page == 0: LightingMap {
             x: (parent.width - 506px) / 2;
             y: 48px;
@@ -1179,7 +1222,37 @@ export component KittyHubWindow inherits Window {
     in property <float> scan-angle;
     in property <bool> v6-present;
     in property <bool> f75-present;
-    in-out property <int> discovery;
+    in property <bool> g304-present;
+    in property <bool> g304-busy;
+    in property <bool> bench-scanning;
+    in property <string> g304-name;
+    in-out property <string> g304-input;
+    in property <string> g304-firmware;
+    in property <string> g304-message;
+    in property <int> g304-dpi;
+    in property <int> g304-battery: -1;
+    in property <int> g304-polling;
+    callback g304-apply(string, int, bool, int);
+    in property <[int]> g304-stages;
+    in-out property <int> g304-selected-stage: -1;
+    property <string> g304-stage-input;
+    in-out property <bool> g304-onboard;
+    in property <bool> g304-mode-known;
+    in-out property <int> g304-selected-rate;
+    in property <[int]> g304-rates;
+    callback bench-scan();
+    in property <string> bench-f75-message;
+    in-out property <int> g304-host-dpi;
+    in property <bool> g304-has-125;
+    in property <bool> g304-has-250;
+    in property <bool> g304-has-500;
+    in property <bool> g304-has-1000;
+    in property <bool> g304-receiver;
+    in property <bool> g304-current-onboard;
+    in property <[G304StageRow]> g304-public-stages;
+    in property <bool> g304-stages-edited;
+    callback g304-choose-stage(int, int);
+    property <int> connected-count: (root.v6-present ? 1 : 0) + (root.f75-present ? 1 : 0) + (root.g304-present ? 1 : 0);
     property <int> device;
     property <int> tab-index;
     property <int> dialog;
@@ -1201,12 +1274,12 @@ export component KittyHubWindow inherits Window {
         || root.input-sleep != root.current-sleep || root.input-deep-sleep != root.current-deep-sleep;
     changed device => { root.tab-index = 0; root.dialog = 0; AppUi.help = ""; }
 
-    callback dismiss-discovery();
     callback close-window();
     callback minimize-window();
     callback maximize-window();
     changed v6-present => { if !root.v6-present && root.device == 1 { root.device = 0; } }
     changed f75-present => { if !root.f75-present && root.device == 2 { root.device = 0; } }
+    changed g304-present => { if !root.g304-present && root.device == 3 { root.device = 0; } }
     if !root.bench: Rectangle {
         x: 0px;
         y: 0px;
@@ -1261,14 +1334,14 @@ export component KittyHubWindow inherits Window {
         width: root.width;
         height: root.height - 48px;
         content-width: self.visible-width;
-        content-height: root.discovery != 0 ? 510px : root.v6-present || root.f75-present ? 540px : 390px;
+        content-height: root.connected-count > 0 ? 540px : 390px;
         Rectangle {
             x: 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
-            property <bool> overview: root.discovery == 0 && (root.v6-present || root.f75-present);
-            property <bool> waiting: root.discovery == 0 && !self.overview;
+            property <bool> overview: root.connected-count > 0;
+            property <bool> waiting: !self.overview;
             if self.waiting: Rectangle {
                 y: 113px;
                 width: 160px;
@@ -1285,60 +1358,47 @@ export component KittyHubWindow inherits Window {
                     background: Mineral.accent;
                 }
             }
-            if root.discovery != 0: Image {
-                y: 69px;
-                width: root.discovery == 1 ? 160px : 330px;
-                height: 218px;
-                source: root.discovery == 1 ? @image-url("assets/v6.svg") : @image-url("assets/f75.svg");
-                image-fit: contain;
-            }
-            if root.discovery != 0: Text {
-                y: 288px;
-                text: "Periférico detectado";
-                color: Mineral.accent;
-                font-size: 15px;
-            }
             MineralTitle {
-                y: root.discovery != 0 ? 320px : parent.overview ? 30px : 285px;
-                text: root.discovery == 1 ? "Attack Shark V6" : root.discovery == 2 ? "AULA F75 Tri Mode"
-                    : parent.overview ? "Seus periféricos" : "Aguardando conexão";
+                y: parent.overview ? 30px : 285px;
+                text: parent.overview ? "Seus periféricos" : "Aguardando conexão";
                 font-size: parent.overview ? 34px : 38px;
             }
             Text {
-                y: root.discovery != 0 ? 378px : parent.overview ? 79px : 344px;
-                text: root.discovery != 0 ? "Conectado via dongle 2,4 GHz"
-                    : root.v6-present && root.f75-present ? "2 conectados"
-                    : root.v6-present || root.f75-present ? "1 conectado"
+                y: parent.overview ? 79px : 344px;
+                text: root.connected-count == 1 ? "1 conectado"
+                    : root.connected-count > 1 ? root.connected-count + " conectados"
                     : "Conecte o dongle ou o cabo de um periférico compatível.";
                 color: Mineral.muted;
                 font-size: 16px;
             }
-            if root.discovery != 0: HorizontalLayout {
-                y: 441px;
-                width: 380px;
-                height: 44px;
-                spacing: 16px;
-                MineralAction { label: "Configurar agora"; help: "Abre os ajustes do dispositivo detectado."; primary: true; clicked => { root.device = root.discovery; root.dismiss-discovery(); } }
-                MineralAction { label: "Configurar depois"; help: "Mantém o dispositivo na lista para configurar depois."; clicked => { root.dismiss-discovery(); } }
-            }
             if self.overview: HorizontalLayout {
                 y: 128px;
                 height: 390px;
-                width: min(parent.width - 56px, root.v6-present && root.f75-present ? 824px : 400px);
-                spacing: 24px;
+                width: min(parent.width - 40px, root.connected-count == 3 ? 1080px : root.connected-count == 2 ? 824px : 400px);
+                spacing: 14px;
                 if root.v6-present: DeviceCard {
                     label: "Attack Shark V6";
-                    summary: root.battery-value + (root.active-dpi != "" ? " · " + root.active-dpi + " DPI" : "");
+                    battery: root.battery-value;
+                    dpi: root.active-dpi != "" ? root.active-dpi + " DPI" : "— DPI";
+                    polling: root.current-polling > 0 ? root.current-polling + " Hz" : "— Hz";
                     art: @image-url("assets/v6.svg");
                     art-width: 150px;
                     clicked => { root.device = 1; }
                 }
                 if root.f75-present: DeviceCard {
                     label: "AULA F75 Tri Mode";
-                    summary: F75State.fields.length > 0 ? "Iluminação · " + F75State.fields[0].options[F75State.fields[0].selected] : "Iluminação";
+                    summary: F75State.fields.length > 0 ? F75State.fields[0].options[F75State.fields[0].selected] : "—";
                     art: @image-url("assets/f75.svg");
                     art-width: 330px;
                     clicked => { root.device = 2; }
+                }
+                if root.g304-present: DeviceCard {
+                    label: "Logitech G304"; connection: "Dongle LIGHTSPEED";
+                    battery: root.g304-battery >= 0 ? root.g304-battery + "%" : "—";
+                    dpi: root.g304-dpi > 0 ? root.g304-dpi + " DPI" : "— DPI";
+                    polling: root.g304-polling > 0 ? root.g304-polling + " Hz" : "— Hz";
+                    art: @image-url("assets/g304.svg"); art-width: 150px;
+                    clicked => { root.device = 3; root.bench-scan(); }
                 }
             }
         }
@@ -1368,155 +1428,200 @@ export component KittyHubWindow inherits Window {
     in-out property <bool> dpi-edited;
     callback choose-dpi(int, string);
     callback apply-changes();
-    if !root.bench && root.device == 1: detail := ScrollView {
-        property <duration> opened;
-        init => { self.opened = animation-tick(); }
-        opacity: clamp((animation-tick() - self.opened) / 165ms, 0, 1);
-        x: 0px;
-        y: 48px;
-        width: root.width;
-        height: root.height - 48px;
-        content-width: max(self.visible-width, 1000px);
-        content-height: max(self.visible-height, 676px);
+    if !root.bench && (root.device == 1 || root.device == 3): detail := ScrollView {
+        x: 0px; y: 48px; width: root.width; height: root.height - 48px;
+        content-width: max(self.visible-width, 820px);
+        content-height: max(self.visible-height, 682px);
         canvas := Rectangle {
-            x: 0px;
-            y: 0px;
-            width: detail.content-width;
-            height: detail.content-height;
-            property <length> right-width: 292px;
-            property <length> main-width: self.width - 320px - self.right-width - 23px;
-            Text {
-                x: 40px;
-                y: 31px;
-                text: "‹  Periféricos";
-                color: Mineral.muted;
-                font-size: 15px;
-                TouchArea { clicked => { root.device = 0; } }
+            width: detail.content-width; height: detail.content-height;
+            property <bool> logitech: root.device == 3;
+            property <bool> editing: self.logitech ? root.g304-mode-known && !root.bench-scanning : !root.busy && root.stages.length > 0;
+            property <length> right-width: 216px;
+            property <length> main-width: self.width - 204px - self.right-width - 55px;
+            property <bool> logitech-dirty: root.g304-current-onboard != root.g304-onboard || root.g304-selected-rate > 0
+                || (root.g304-onboard ? root.g304-stages-edited : root.g304-host-dpi != root.g304-dpi);
+            property <[string]> sleep-values: ["0,5", "1", "5"];
+            property <[string]> deep-values: ["8", "9", "10", "11", "19", "60"];
+            function get-index(values: [string], selected: string) -> int {
+                if values.length == 3 { return selected == "0,5" ? 0 : selected == "1" ? 1 : selected == "5" ? 2 : -1; }
+                return selected == "8" ? 0 : selected == "9" ? 1 : selected == "10" ? 2
+                    : selected == "11" ? 3 : selected == "19" ? 4 : selected == "60" ? 5 : -1;
             }
-            MineralTitle { x: 40px; y: 68px; text: "Attack Shark V6"; font-size: 34px; }
-            Text { x: 41px; y: 117px; color: Mineral.accent; font-size: 14px; text: "Conectado · Dongle 2,4 GHz"; }
+            MineralPill {
+                x: 20px; y: 24px; width: 126px; height: 29px;
+                label: "‹  Periféricos"; help: "Volta à lista de periféricos.";
+                clicked => { root.device = 0; }
+            }
+            MineralTitle { x: 20px; y: 61px; text: canvas.logitech ? "Logitech G304" : "Attack Shark V6"; font-size: 34px; }
+            Text { x: 21px; y: 105px; color: Mineral.accent; font-size: 14px; text: canvas.logitech ? "Conectado · LIGHTSPEED" : "Conectado · Dongle 2,4 GHz"; }
             for tab[index] in ["Desempenho", "Sensor", "Energia"]: MineralPill {
-                x: 40px;
-                y: 173px + index * 53px;
-                width: 212px;
-                label: tab;
-                help: "Abre os ajustes de " + tab + " do V6.";
+                x: 20px; y: 148px + index * 51px; width: 166px;
+                label: canvas.logitech && index > 0 ? tab + " · Em breve" : tab;
+                help: "Abre os ajustes de " + tab + (canvas.logitech ? " do G304." : " do V6.");
                 selected: root.tab-index == index;
+                enabled: !canvas.logitech || index == 0;
                 navigation: true;
+                opacity: self.enabled ? 1 : 0.55;
                 clicked => { root.tab-index = index; }
             }
 
             Rectangle {
-                x: 280px;
-                y: 164px;
-                width: canvas.main-width;
-                height: 385px;
-                background: Mineral.card;
-                border-radius: 17px;
-                if root.tab-index == 0: Rectangle {
-                    x: 24px;
-                    y: 21px;
-                    width: parent.width - 48px;
-                    height: parent.height - 42px;
-                    MineralTitle { x: 0px; y: 0px; text: "Estágios de DPI"; font-size: 21px; }
-                    Text { x: 0px; y: 42px; color: Mineral.muted; text: "Estágio ativo"; font-size: 14px; }
+                x: 204px; y: 148px; width: canvas.main-width; height: 417px;
+                border-radius: 17px; background: Mineral.card;
+                if root.tab-index == 0: VerticalLayout {
+                    padding: 17px; spacing: 6px; alignment: start;
                     HorizontalLayout {
-                        x: 0px;
-                        y: 69px;
-                        width: parent.width - 19px;
-                        height: 84px;
-                        spacing: 12px;
-                        for stage[index] in root.stages: VerticalLayout {
-                            spacing: 4px;
-                            MineralPill {
-                                label: "" + stage.number;
+                        spacing: 8px;
+                        MineralTitle { text: "Desempenho"; font-size: 21px; horizontal-stretch: 1; }
+                        if canvas.logitech: MouseToggle {
+                            width: 190px; label: "Memória integrada"; enabled: canvas.editing;
+                            selected: root.g304-onboard;
+                            help: "Ligada, grava o polling e os estágios editados no Slot 1. Desligada, aplica DPI e polling à sessão. A mudança de modo é aplicada ao clicar em Aplicar.";
+                            clicked => { root.g304-onboard = !root.g304-onboard; root.g304-selected-rate = 0; }
+                        }
+                    }
+                    if !canvas.logitech || root.g304-onboard: HelpLabel {
+                        label: canvas.logitech ? "Estágios de DPI · Slot 1" : "Estágios de DPI";
+                        help: canvas.logitech ? "Edita os valores dos estágios existentes no Slot 1. O DPI padrão e o DPI Shift são preservados." : "Ajusta o DPI de cada estágio. Use o botão de opção para selecionar o estágio ativo.";
+                    }
+                    if !canvas.logitech: VerticalLayout {
+                        spacing: 4px;
+                        for stage[index] in root.stages: HorizontalLayout {
+                            height: 31px; spacing: 8px;
+                            MouseRadio {
+                                width: 112px; height: 31px; option: "Estágio " + stage.number;
+                                selected: root.selected-stage == stage.number; enabled: canvas.editing && stage.enabled;
                                 help: "Seleciona este estágio de DPI como ativo.";
-                                enabled: stage.enabled && !root.busy;
-                                selected: root.selected-stage == stage.number;
                                 clicked => { root.selected-stage = stage.number; }
                             }
-                            MineralInput {
-                                value: stage.input;
-                                selected: root.selected-stage == stage.number;
-                                enabled: stage.enabled && !root.busy;
-                                plain: true;
-                                edited(value) => { root.choose-dpi(index, value); }
+                            MineralSlider {
+                                maximum: 349;
+                                property <int> dpi-value: stage.input == "" ? stage.slider-dpi : round(stage.input.to-float());
+                                value: self.dpi-value <= 10000 ? round(self.dpi-value / 50.0) - 1 : 199 + round((self.dpi-value - 10000) / 100.0);
+                                label: "DPI do estágio " + stage.number;
+                                help: "Ajusta o DPI deste estágio. O passo é 50 até 10.000 DPI e 100 acima disso.";
+                                enabled: canvas.editing && stage.enabled; horizontal-stretch: 1;
+                                changed(index-value) => { root.choose-dpi(index, (index-value < 200 ? 50 * (index-value + 1) : 10000 + 100 * (index-value - 199)) + ""); }
                             }
+                            Text { width: 86px; text: stage.input != "" ? stage.input + " DPI" : stage.hint; color: Mineral.muted; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
                         }
                     }
-                    Rectangle { x: 0px; y: 170px; width: parent.width; height: 1px; background: #363d38; }
-                    MineralTitle { x: 0px; y: 197px; text: "Polling rate"; font-size: 21px; }
+                    if canvas.logitech && root.g304-onboard: VerticalLayout {
+                        spacing: 4px;
+                        for stage[index] in root.g304-public-stages: HorizontalLayout {
+                            height: 31px; spacing: 8px;
+                            Text { width: 93px; text: "Estágio " + (stage.index + 1); color: Mineral.muted; vertical-alignment: center; }
+                            MineralSlider {
+                                maximum: 236; value: (stage.dpi - 200) / 50;
+                                enabled: canvas.editing; horizontal-stretch: 1;
+                                label: "DPI do estágio " + (stage.index + 1);
+                                help: "Salva este estágio no Slot 1 ao aplicar. Os outros campos são preservados.";
+                                changed(value) => { root.g304-choose-stage(index, 200 + value * 50); }
+                            }
+                            Text { width: 75px; text: stage.dpi + " DPI"; color: Mineral.muted; vertical-alignment: center; horizontal-alignment: right; }
+                        }
+                    }
+                    if canvas.logitech && !root.g304-onboard: VerticalLayout {
+                        HelpLabel { label: "DPI atual"; help: "Ajusta a sensibilidade atual em modo de sessão, de 200 a 12.000 DPI em passos de 50."; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MineralSlider {
+                                maximum: 236; value: clamp((root.g304-host-dpi - 200) / 50, 0, 236);
+                                enabled: canvas.editing; horizontal-stretch: 1;
+                                label: "DPI atual"; help: "Aplica o DPI da sessão sem gravar no Slot 1.";
+                                changed(value) => { root.g304-host-dpi = 200 + value * 50; }
+                            }
+                            Text { width: 75px; text: root.g304-host-dpi + " DPI"; color: Mineral.muted; vertical-alignment: center; horizontal-alignment: right; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: #363d38; }
+                    HelpLabel {
+                        label: "Polling rate";
+                        help: canvas.logitech ? "Define quantas vezes por segundo o G304 envia sua posição. O destino depende da opção Memória integrada."
+                            : "Define quantas vezes por segundo o V6 envia sua posição ao computador.";
+                    }
                     HorizontalLayout {
-                        x: 0px;
-                        y: 242px;
-                        width: parent.width - 23px;
-                        height: 36px;
-                        spacing: 14px;
-                        for rate in root.polling-options: MineralPill {
-                            label: rate + " Hz";
-                            help: "Define quantas vezes por segundo o V6 envia sua posição ao computador.";
-                            selected: root.selected-polling == rate;
-                            enabled: root.stages.length > 0 && !root.busy;
-                            clicked => { root.selected-polling = rate; }
+                        height: 34px; spacing: 5px;
+                        for rate in root.polling-options: MouseRadio {
+                            option: rate + " Hz"; enabled: canvas.editing && (!canvas.logitech || (rate == 125 && root.g304-has-125) || (rate == 250 && root.g304-has-250) || (rate == 500 && root.g304-has-500) || (rate == 1000 && root.g304-has-1000));
+                            selected: canvas.logitech ? (root.g304-selected-rate > 0 ? root.g304-selected-rate : root.g304-polling) == rate : root.selected-polling == rate;
+                            help: canvas.logitech ? "Aplica esta taxa no modo selecionado." : "Define quantas vezes por segundo o V6 envia sua posição ao computador.";
+                            clicked => { if canvas.logitech { root.g304-selected-rate = rate; } else { root.selected-polling = rate; } }
                         }
                     }
                 }
-                if root.tab-index == 1: VerticalLayout {
-                    padding: 24px;
-                    spacing: 12px;
-                    alignment: start;
+                if !canvas.logitech && root.tab-index == 1: VerticalLayout {
+                    padding: 20px; spacing: 12px; alignment: start;
                     MineralTitle { text: "Sensor"; font-size: 21px; }
-                    MineralPill { label: "Angle Snap"; help: "Suaviza pequenos desvios em movimentos que seguem uma linha reta."; selected: root.selected-angle; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-angle = !root.selected-angle; } }
-                    MineralPill { label: "Ripple Control"; help: "Filtra pequenas oscilações nos dados do sensor."; selected: root.selected-ripple; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-ripple = !root.selected-ripple; } }
-                    HelpLabel { label: "Resposta (ms)"; help: "Ajusta o tempo de resposta dos cliques do V6, em milissegundos."; }
-                    MineralInput { value <=> root.input-key; enabled: !root.busy && root.stages.length > 0; }
+                    MouseToggle {
+                        label: "Angle Snap"; help: "Suaviza pequenos desvios em movimentos que seguem uma linha reta.";
+                        selected: root.selected-angle; enabled: canvas.editing;
+                        clicked => { root.selected-angle = !root.selected-angle; }
+                    }
+                    MouseToggle {
+                        label: "Ripple Control"; help: "Filtra pequenas oscilações nos dados do sensor.";
+                        selected: root.selected-ripple; enabled: canvas.editing;
+                        clicked => { root.selected-ripple = !root.selected-ripple; }
+                    }
+                    HelpLabel { label: "Tempo de resposta · " + root.input-key + " ms"; help: "Ajusta o tempo de resposta dos cliques do V6, em milissegundos."; }
+                    MineralSlider {
+                        enabled: canvas.editing; maximum: 23; value: clamp(round((root.input-key.to-float() - 4) / 2), 0, 23);
+                        label: "Tempo de resposta"; help: "Ajusta o tempo de resposta dos cliques do V6, de 4 a 50 ms em passos de 2 ms.";
+                        changed(value) => { root.input-key = (4 + value * 2) + ""; }
+                    }
                 }
-                if root.tab-index == 2: VerticalLayout {
-                    padding: 24px;
-                    spacing: 12px;
-                    alignment: start;
+                if !canvas.logitech && root.tab-index == 2: VerticalLayout {
+                    padding: 20px; spacing: 12px; alignment: start;
                     MineralTitle { text: "Energia"; font-size: 21px; }
-                    HelpLabel { label: "Sleep (min)"; help: "Tempo sem uso até o mouse entrar em suspensão."; }
-                    MineralInput { value <=> root.input-sleep; enabled: !root.busy && root.stages.length > 0; }
-                    HelpLabel { label: "Deep Sleep (min)"; help: "Tempo sem uso até o modo de economia de energia mais profunda."; }
-                    MineralInput { value <=> root.input-deep-sleep; enabled: !root.busy && root.stages.length > 0; }
+                    HelpLabel { label: "Sleep · " + root.input-sleep + " min"; help: "Tempo sem uso até o mouse entrar em suspensão."; }
+                    MineralSlider {
+                        enabled: canvas.editing; maximum: 2; value: max(0, canvas.get-index(canvas.sleep-values, root.input-sleep));
+                        label: "Sleep"; help: "Tempo sem uso até o mouse entrar em suspensão. Valores: 0,5, 1 e 5 minutos.";
+                        changed(value) => { root.input-sleep = canvas.sleep-values[value]; }
+                    }
+                    HelpLabel { label: "Deep Sleep · " + root.input-deep-sleep + " min"; help: "Tempo sem uso até o modo de economia de energia mais profunda."; }
+                    MineralSlider {
+                        enabled: canvas.editing; maximum: 5; value: max(0, canvas.get-index(canvas.deep-values, root.input-deep-sleep));
+                        label: "Deep Sleep"; help: "Tempo sem uso até o modo de economia de energia mais profunda. Valores: 8, 9, 10, 11, 19 e 60 minutos.";
+                        changed(value) => { root.input-deep-sleep = canvas.deep-values[value]; }
+                    }
                 }
-            }
-            Rectangle {
-                x: canvas.width - 332px;
-                y: 164px;
-                width: 292px;
-                height: 385px;
-                background: Mineral.card;
-                border-radius: 17px;
-                Image { y: 22px; source: @image-url("assets/v6.svg"); width: 155px; height: 206px; image-fit: contain; }
-                Text { x: 24px; y: 253px; text: "Bateria"; color: Mineral.muted; font-size: 14px; }
-                Text { x: 24px; y: 281px; width: parent.width - 48px; text: root.battery-value; color: Mineral.accent; font-size: 30px; font-weight: 600; wrap: word-wrap; }
             }
 
-            Rectangle { x: 40px; y: parent.height - 91px; width: parent.width - 80px; height: 1px; background: #363d38; }
-            Text {
-                x: 40px;
-                y: parent.height - 57px;
-                width: parent.width - 360px;
-                text: root.dirty && !root.busy ? "Alterações pendentes" : root.status;
-                color: Mineral.muted;
-                font-size: 14px;
-                overflow: elide;
+            Rectangle {
+                x: canvas.width - canvas.right-width - 20px; y: 148px;
+                width: canvas.right-width; height: 417px; border-radius: 17px; background: Mineral.card;
+                Image { y: 20px; source: canvas.logitech ? @image-url("assets/g304.svg") : @image-url("assets/v6.svg"); width: 146px; height: 206px; image-fit: contain; }
+                VerticalLayout {
+                    x: 18px; y: 250px; width: parent.width - 36px; spacing: 12px; alignment: start;
+                    DeviceMetric { kind: 0; value: "Bateria  " + (canvas.logitech ? (root.g304-battery >= 0 ? root.g304-battery + "%" : "—") : root.battery-value); }
+                    DeviceMetric { kind: 1; value: "DPI aplicado  " + (canvas.logitech ? (root.g304-dpi > 0 ? root.g304-dpi + "" : "—") : (root.active-dpi != "" ? root.active-dpi : "—")); }
+                    DeviceMetric { kind: 2; property <int> rate: canvas.logitech ? root.g304-polling : root.current-polling; value: "Polling aplicado  " + (self.rate > 0 ? self.rate + " Hz" : "—"); }
+                    if canvas.logitech && root.g304-firmware != "": Text { text: root.g304-firmware; color: Mineral.muted; font-size: 11px; wrap: word-wrap; }
+                }
             }
-            if root.stages.length == 0 && !root.busy: MineralPill {
-                x: parent.width - 340px; y: parent.height - 68px; width: 108px; label: "Atualizar"; help: "Tenta ler o perfil atual do V6 novamente.";
-                clicked => { root.refresh(); }
+            Rectangle { x: 20px; y: parent.height - 82px; width: parent.width - 40px; height: 1px; background: #363d38; }
+            Text {
+                x: 20px; y: parent.height - 51px; width: parent.width - 341px;
+                text: canvas.logitech ? (canvas.logitech-dirty && !root.bench-scanning ? "Alterações pendentes" : root.g304-message)
+                    : (root.dirty && !root.busy ? "Alterações pendentes" : root.status);
+                color: Mineral.muted; font-size: 14px; overflow: elide;
+            }
+            if canvas.logitech || (root.stages.length == 0 && !root.busy): MineralPill {
+                x: parent.width - 306px; y: parent.height - 64px; width: 104px;
+                label: "Atualizar"; enabled: !root.bench-scanning && !root.busy;
+                help: canvas.logitech ? "Relê o DPI, o polling e a memória integrada do G304." : "Tenta ler o perfil atual do V6 novamente.";
+                clicked => { if canvas.logitech { root.bench-scan(); } else { root.refresh(); } }
             }
             MineralAction {
-                x: parent.width - 220px;
-                y: parent.height - 70px;
-                width: 180px;
-                label: "Aplicar";
-                primary: true;
-                enabled: !root.busy && root.dirty && root.stages.length > 0;
-                help: "Envia os ajustes pendentes ao V6.";
-                clicked => { root.apply-changes(); }
+                x: parent.width - 185px; y: parent.height - 67px; width: 165px;
+                label: "Aplicar"; primary: true;
+                enabled: canvas.editing && (canvas.logitech ? canvas.logitech-dirty : root.dirty);
+                help: canvas.logitech ? (root.g304-onboard ? "Grava os ajustes pendentes no Slot 1 e relê a gravação." : "Aplica DPI e polling à sessão e confirma por leitura.") : "Envia os ajustes pendentes ao V6.";
+                clicked => {
+                    if canvas.logitech { root.g304-apply(root.g304-host-dpi + "", root.g304-selected-rate, root.g304-onboard, -1); }
+                    else { root.apply-changes(); }
+                }
             }
         }
     }
@@ -1613,14 +1718,32 @@ export component KittyHubWindow inherits Window {
         }
     }
 
+    if root.bench: Button {
+        x: 10px;
+        y: 10px;
+        width: 180px;
+        height: 32px;
+        text: root.g304-busy ? "Aplicando…" : root.bench-scanning ? "Sondando…" : "Sondar novamente";
+        enabled: !root.bench-scanning && !root.g304-busy && !root.busy && !F75State.busy;
+        clicked => { root.bench-scan(); }
+    }
+    if root.bench && root.bench-f75-message != "": Text {
+        x: 200px;
+        y: 10px;
+        width: parent.width - self.x - 10px;
+        height: 32px;
+        vertical-alignment: center;
+        overflow: elide;
+        text: root.bench-f75-message;
+    }
     if root.bench: HorizontalLayout {
         x: 0px;
         width: root.width;
-        y: 0px;
+        y: 46px;
         height: root.height - self.y;
         padding: 10px;
         spacing: 10px;
-        Rectangle {
+        if root.v6-present: Rectangle {
             min-width: 0px;
             horizontal-stretch: 1;
             border-radius: 6px;
@@ -1672,7 +1795,7 @@ export component KittyHubWindow inherits Window {
                             for rate in root.polling-options: Button {
                                 text: rate + " Hz";
                                 primary: root.selected-polling == rate;
-                                enabled: !root.busy;
+                                enabled: !root.busy && !root.g304-busy && !root.bench-scanning;
                                 clicked => { root.selected-polling = rate; }
                             }
                         }
@@ -1682,12 +1805,12 @@ export component KittyHubWindow inherits Window {
                         CheckBox {
                             text: "Angle Snap";
                             checked <=> root.selected-angle;
-                            enabled: !root.busy;
+                            enabled: !root.busy && !root.g304-busy && !root.bench-scanning;
                         }
                         CheckBox {
                             text: "Ripple Control";
                             checked <=> root.selected-ripple;
-                            enabled: !root.busy;
+                            enabled: !root.busy && !root.g304-busy && !root.bench-scanning;
                         }
                     }
                     if root.stages.length > 0: HorizontalBox {
@@ -1695,28 +1818,28 @@ export component KittyHubWindow inherits Window {
                         VerticalBox {
                             padding: 0px;
                             Text { text: "Resposta (ms)"; }
-                            LineEdit { text <=> root.input-key; enabled: !root.busy; min-width: 90px; }
+                            LineEdit { text <=> root.input-key; enabled: !root.busy && !root.g304-busy && !root.bench-scanning; min-width: 90px; }
                         }
                         VerticalBox {
                             padding: 0px;
                             Text { text: "Sleep (min)"; }
-                            LineEdit { text <=> root.input-sleep; enabled: !root.busy; min-width: 90px; }
+                            LineEdit { text <=> root.input-sleep; enabled: !root.busy && !root.g304-busy && !root.bench-scanning; min-width: 90px; }
                         }
                         VerticalBox {
                             padding: 0px;
                             Text { text: "Deep Sleep (min)"; }
-                            LineEdit { text <=> root.input-deep-sleep; enabled: !root.busy; min-width: 90px; }
+                            LineEdit { text <=> root.input-deep-sleep; enabled: !root.busy && !root.g304-busy && !root.bench-scanning; min-width: 90px; }
                         }
                     }
                     HorizontalBox {
                         Button {
                             text: "Atualizar";
-                            enabled: !root.busy;
+                            enabled: !root.busy && !root.g304-busy && !root.bench-scanning;
                             clicked => { root.refresh(); }
                         }
                         Button {
                             text: "Aplicar";
-                            enabled: !root.busy && (root.dpi-edited
+                            enabled: !root.busy && !root.g304-busy && !root.bench-scanning && (root.dpi-edited
                                 || root.selected-stage != root.active-stage
                                 || root.selected-polling != root.current-polling
                                 || root.selected-angle != root.current-angle
@@ -1730,9 +1853,90 @@ export component KittyHubWindow inherits Window {
                 }
             }
         }
-        F75Panel {
+        if root.f75-present: F75Panel {
             min-width: 0px;
             horizontal-stretch: 1;
+        }
+        if root.g304-present: ScrollView {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            content-height: g304-content.preferred-height;
+            g304-content := VerticalLayout {
+                width: parent.visible-width;
+                padding: 14px;
+                spacing: 10px;
+                Text { text: root.g304-name; font-size: 24px; font-weight: 700; wrap: word-wrap; }
+                Text { text: "DPI atual: " + root.g304-dpi; }
+                Text { text: root.g304-battery >= 0 ? "Bateria: " + root.g304-battery + "%" : "Bateria indisponível"; }
+                Text { text: root.g304-polling > 0 ? "Polling rate: " + root.g304-polling + " Hz" : "Polling rate indisponível"; }
+                if root.g304-firmware != "": Text { text: "Firmware: " + root.g304-firmware; wrap: word-wrap; }
+                CheckBox {
+                    text: "Memória integrada";
+                    checked <=> root.g304-onboard;
+                    toggled => { root.g304-selected-stage = -1; }
+                    enabled: root.g304-mode-known && !root.bench-scanning;
+                }
+                if root.g304-rates.length > 0: Text {
+                    text: root.g304-onboard ? "Polling do Slot 1" : "Polling da sessão";
+                    wrap: word-wrap;
+                }
+                for rate in root.g304-rates: Button {
+                    text: rate + " Hz";
+                    primary: rate == root.g304-selected-rate;
+                    enabled: !root.bench-scanning && root.g304-mode-known;
+                    clicked => { root.g304-selected-rate = rate; }
+                }
+                if root.g304-onboard && root.g304-stages.length > 0 && root.g304-stages[0] > 0: Text {
+                    text: "Estágios de DPI do Slot 1";
+                }
+                if root.g304-onboard: HorizontalLayout {
+                    spacing: 4px;
+                    for dpi[index] in root.g304-stages: VerticalLayout {
+                        if dpi > 0: Button {
+                            text: dpi + " DPI";
+                            primary: index == root.g304-selected-stage;
+                            enabled: !root.bench-scanning;
+                            clicked => {
+                                root.g304-selected-stage = index;
+                                root.g304-stage-input = dpi + "";
+                            }
+                        }
+                    }
+                }
+                if root.g304-onboard && root.g304-selected-stage >= 0: LineEdit {
+                    text <=> root.g304-stage-input;
+                    enabled: !root.bench-scanning;
+                }
+                if !root.g304-onboard: Text { text: "Novo DPI (200–12.000, passo 50)"; wrap: word-wrap; }
+                if !root.g304-onboard: LineEdit { text <=> root.g304-input; enabled: !root.bench-scanning; }
+                Button {
+                    text: "Aplicar";
+                    enabled: root.g304-mode-known && !root.bench-scanning && !root.busy && !F75State.busy;
+                    clicked => { root.g304-apply(root.g304-onboard ? root.g304-stage-input : root.g304-input, root.g304-selected-rate, root.g304-onboard, root.g304-selected-stage); }
+                }
+                if root.g304-message != "": Text { text: root.g304-message; wrap: word-wrap; }
+            }
+        }
+        if !root.v6-present && !root.f75-present && !root.g304-present: VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            Text {
+                text: "Aguardando dispositivo compatível";
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                font-size: 24px;
+                font-weight: 700;
+            }
+            Text {
+                text: "Acorde o mouse ou pressione uma tecla no F75 e sonde novamente.";
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.g304-message != "": Text {
+                text: root.g304-message;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
         }
     }
     if !root.bench && root.dialog != 0: Rectangle {
