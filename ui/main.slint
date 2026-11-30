@@ -1,6 +1,6 @@
 import "assets/InstrumentSans.ttf";
 import "assets/Marcellus-Regular.ttf";
-import { Button, ComboBox, CheckBox, LineEdit, ScrollView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { Button, ComboBox, CheckBox, LineEdit, Palette, ScrollView, Slider, VerticalBox, HorizontalBox } from "std-widgets.slint";
 
 export struct StageRow {
     number: int,
@@ -28,7 +28,21 @@ export struct F75KeyRow {
     keys: [F75Key],
 }
 
+export struct F75RemapGroup {
+    label: string,
+    first: int,
+    actions: [string],
+}
+
+export struct F75PreviewSample {
+    effect: string, row: int, column: int, position: int,
+    age: float, tick: float, pulse-row: int, pulse-column: int,
+    brightness: float, speed: float, colourful: bool, color-value: color,
+}
+
 export global F75State {
+    pure callback supports-colourful(string) -> bool;
+    pure callback supports-speed(string) -> bool;
     in property <bool> available;
     in property <[F75Field]> fields;
     in property <[F75KeyRow]> key-rows;
@@ -47,13 +61,53 @@ export global F75State {
     in-out property <bool> initialize;
     callback edit(int, string);
     callback apply();
+    callback factory-reset();
+    callback reset-palette();
+    in property <[string]> remap-actions;
+    in property <[F75RemapGroup]> remap-groups;
+    in property <[int]> remap-values;
+    in property <[int]> saved-remap-values;
+    pure callback preview-light(F75PreviewSample) -> color;
+    pure callback color-parts(string) -> [string];
+    pure callback rgb-hex(int, int, int) -> string;
+    pure callback picker-hex(float, float, float) -> string;
+    callback edit-remap(int, int);
+    pure callback valid-combo-key(string) -> bool;
+    pure callback combo-label(int) -> string;
+    callback compose-remap(int, string, int);
 
 }
 
 component F75Panel inherits Rectangle {
+    property <bool> confirming-factory-reset;
     property <int> category;
+    property <int> remap-layer;
+    property <int> remap-slot;
+    property <int> remap-group-index;
+    property <string> combo-key;
+    property <bool> invalid-combo-key: root.remap-group.label == "Combinações" && root.combo-key != ""
+        && !F75State.valid-combo-key(root.combo-key);
+    changed remap-row => { root.combo-key = ""; }
+    function stage-combo() {
+        if F75State.valid-combo-key(root.combo-key) {
+            F75State.compose-remap(root.remap-row, root.combo-key, root.combo-mask);
+        }
+    }
+    property <bool> combo-ctrl;
+    property <bool> combo-shift;
+    property <bool> combo-alt;
+    property <bool> combo-win;
+    property <int> combo-mask: (root.combo-ctrl ? 1 : 0) + (root.combo-shift ? 2 : 0)
+        + (root.combo-alt ? 4 : 0) + (root.combo-win ? 8 : 0);
+    property <F75RemapGroup> remap-group: F75State.remap-groups[root.remap-group-index];
+    property <int> remap-action-index: F75State.remap-values[root.remap-row];
+    property <string> remap-key-label: "Esc";
+    property <int> remap-row: root.remap-layer * 90 + root.remap-slot;
     property <string> lighting-effect: F75State.fields.length > 0 ? F75State.fields[0].input : "fixed";
     property <bool> custom-lighting: root.lighting-effect == "custom";
+    property <bool> colourful: F75State.fields.length > 11 && F75State.fields[11].input == "1";
+    property <bool> supports-colourful: F75State.supports-colourful(root.lighting-effect);
+    property <bool> has-lighting-preview: root.lighting-effect == "fixed" || root.lighting-effect == "neon" || root.custom-lighting;
     property <bool> fast-neon: F75State.fields.length > 3 && F75State.fields[3].input == "4";
     property <[color]> neon-colors: [#db36a7, #8353ff, #345bfb, #00b9dd, #6264ff];
 
@@ -98,19 +152,44 @@ component F75Panel inherits Rectangle {
                 for field[index] in F75State.fields: VerticalBox {
                     padding: 0px;
                     spacing: 0px;
-                    if (root.category == 0 && (index <= 1
-                        || (index == 2 && root.lighting-effect == "fixed")
-                        || (index == 3 && root.lighting-effect == "neon")))
+                    if (root.category == 0 && (index == 0
+                        || (index == 1 && root.lighting-effect != "off")
+                        || (index == 11 && root.supports-colourful)
+                        || (index == 2 && root.supports-colourful && !root.colourful)
+                        || (index == 3 && F75State.supports-speed(root.lighting-effect))))
                         || (root.category == 1 && index >= 4 && index <= 6)
-                        || (root.category == 2 && index >= 7): HorizontalBox {
+                         : HorizontalBox {
+                        property <bool> numeric-setting: index == 1 || (index >= 3 && index <= 6);
                         padding: 0px;
                         Text { text: field.label; width: 140px; wrap: word-wrap; vertical-alignment: center; }
-                        if field.options.length == 0: LineEdit {
+                        if index == 11: CheckBox {
+                            checked: root.colourful;
+                            enabled: !F75State.busy;
+                            accessible-label: field.label;
+                            toggled => { F75State.edit(index, self.checked ? "1" : "0"); }
+                        }
+                        if index != 11 && field.options.length == 0: LineEdit {
                             text: field.input;
                             enabled: !F75State.busy;
                             edited(value) => { F75State.edit(index, value); }
                         }
-                        if field.options.length > 0: ComboBox {
+                        if self.numeric-setting: Slider {
+                            minimum: 0;
+                            maximum: field.options.length - 1;
+                            step: 1;
+                            value: field.selected;
+                            enabled: !F75State.busy;
+                            accessible-label: field.label;
+                            changed(value) => { F75State.edit(index, field.options[round(value)]); }
+                        }
+                        if self.numeric-setting: Text {
+                            text: field.options[field.selected];
+                            width: 90px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        if !self.numeric-setting && field.options.length > 0: ComboBox {
                             model: field.options;
                             current-index: field.selected;
                             enabled: !F75State.busy;
@@ -118,7 +197,7 @@ component F75Panel inherits Rectangle {
                         }
                     }
                 }
-                if root.category == 0: VerticalBox {
+                if root.category == 0 && root.has-lighting-preview && !(root.lighting-effect == "fixed" && root.colourful): VerticalBox {
                     padding: 0px;
                     spacing: 5px;
                     if root.custom-lighting: Text { text: "Selecione uma tecla e escolha a cor. Use 000000 para apagar."; wrap: word-wrap; }
@@ -186,6 +265,92 @@ component F75Panel inherits Rectangle {
                         }
                     }
                 }
+                if root.category == 2: VerticalBox {
+                    HorizontalBox {
+                        for layer[index] in ["Padrão", "FN1", "FN2", "Tap"]: Button {
+                            text: layer;
+                            primary: root.remap-layer == index;
+                            clicked => { root.remap-layer = index; }
+                        }
+                    }
+                    remap-scroll := ScrollView {
+                        min-width: 0px;
+                        height: remap-keyboard.preferred-height + 12px;
+                        content-width: max(self.visible-width, remap-keyboard.min-width);
+                        content-height: self.visible-height;
+                        remap-keyboard := VerticalLayout {
+                            width: remap-scroll.content-width;
+                            height: self.preferred-height;
+                            spacing: 4px;
+                            for row in F75State.key-rows: HorizontalLayout {
+                                spacing: 4px;
+                                for key in row.keys: Button {
+                                    property <int> draft-row: root.remap-layer * 90 + key.slot;
+                                    text: key.label + (F75State.remap-values[draft-row] > 0 ? " *" : "");
+                                    primary: root.remap-slot == key.slot;
+                                    enabled: !F75State.busy;
+                                    clicked => {
+                                        root.remap-slot = key.slot;
+                                        root.remap-key-label = key.label;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Ação de " + root.remap-key-label + " · " + (root.remap-action-index < F75State.remap-actions.length
+                            ? F75State.remap-actions[root.remap-action-index]
+                            : F75State.combo-label(root.remap-action-index));
+                        wrap: word-wrap;
+                    }
+                    action-tabs := ScrollView {
+                        min-width: 0px;
+                        height: 46px;
+                        content-width: max(self.visible-width, action-tab-row.min-width);
+                        content-height: self.visible-height;
+                        action-tab-row := HorizontalBox {
+                            width: action-tabs.content-width;
+                            spacing: 4px;
+                            for group[index] in F75State.remap-groups: Button {
+                                text: group.label;
+                                primary: root.remap-group-index == index;
+                                clicked => { root.remap-group-index = index; }
+                            }
+                        }
+                    }
+                    if root.remap-group.label != "Combinações": ComboBox {
+                        property <int> group-action: root.remap-action-index - root.remap-group.first;
+                        model: root.remap-group.actions;
+                        current-index: self.group-action >= 0 && self.group-action < self.model.length ? self.group-action : -1;
+                        enabled: !F75State.busy;
+                        selected => { F75State.edit-remap(root.remap-row, root.remap-group.first + self.current-index); }
+                    }
+                    if root.remap-group.label == "Combinações": VerticalBox {
+                        padding: 0px;
+                        HorizontalBox {
+                            CheckBox { text: "Ctrl"; checked <=> root.combo-ctrl; toggled => { root.stage-combo(); } }
+                            CheckBox { text: "Shift"; checked <=> root.combo-shift; toggled => { root.stage-combo(); } }
+                            CheckBox { text: "Alt"; checked <=> root.combo-alt; toggled => { root.stage-combo(); } }
+                            CheckBox { text: "Win"; checked <=> root.combo-win; toggled => { root.stage-combo(); } }
+                        }
+                        LineEdit {
+                            placeholder-text: "Digite a tecla, por exemplo L";
+                            text <=> root.combo-key;
+                            enabled: !F75State.busy;
+                            edited(value) => { root.combo-key = value; root.stage-combo(); }
+                        }
+                        if root.invalid-combo-key: Text {
+                            text: "Digite uma tecla do F75, como L, F4 ou Enter.";
+                            wrap: word-wrap;
+                        }
+                    }
+                    Button {
+                        text: "Restaurar tecla";
+                        enabled: !F75State.busy && F75State.remap-values[root.remap-row] > 0;
+                        clicked => { root.combo-key = ""; F75State.edit-remap(root.remap-row, 0); }
+                    }
+                    Text { text: "* indica tecla com ação atribuída. Clique em Aplicar para enviar."; wrap: word-wrap; }
+                }
                 if F75State.can-confirm-awake: Button {
                     text: "O teclado já está acordado";
                     clicked => { F75State.already-awake(); }
@@ -195,9 +360,34 @@ component F75Panel inherits Rectangle {
                     enabled: !F75State.busy;
                     checked <=> F75State.initialize;
                 }
+                if !root.confirming-factory-reset: Button {
+                    text: "Restaurar padrões de fábrica";
+                    enabled: !F75State.busy;
+                    clicked => { root.confirming-factory-reset = true; }
+                }
+                if root.confirming-factory-reset: VerticalBox {
+                    Text {
+                        text: "Isso apaga os ajustes e remapeamentos do F75 e descarta as edições pendentes.";
+                        wrap: word-wrap;
+                    }
+                    HorizontalBox {
+                        Button {
+                            text: "Cancelar";
+                            clicked => { root.confirming-factory-reset = false; }
+                        }
+                        Button {
+                            text: "Confirmar restauração";
+                            enabled: !F75State.busy;
+                            clicked => {
+                                root.confirming-factory-reset = false;
+                                F75State.factory-reset();
+                            }
+                        }
+                    }
+                }
                 Button {
                     text: "Aplicar";
-                    enabled: !F75State.busy && (F75State.has-settings || F75State.initialize);
+                    enabled: !root.invalid-combo-key && !root.confirming-factory-reset && !F75State.busy && (F75State.has-settings || F75State.initialize);
                     clicked => { F75State.apply(); }
                 }
             }
@@ -216,6 +406,8 @@ global Mineral {
 
 component MineralAction inherits Rectangle {
     in property <string> label;
+    in property <string> help;
+    in property <bool> danger;
     in property <bool> primary;
     in property <bool> enabled: true;
     callback clicked();
@@ -223,15 +415,38 @@ component MineralAction inherits Rectangle {
     opacity: root.enabled ? 1 : 0.6;
     height: 44px;
     border-radius: 10px;
-    background: touch.has-hover ? #363d38 : root.primary ? Mineral.accent : Mineral.card;
+    background: root.danger ? (touch.has-hover || keyboard.has-focus ? #54372f : #422c27)
+        : touch.has-hover || keyboard.has-focus ? #363d38 : root.primary ? Mineral.accent : Mineral.card;
     Text {
         text: root.label;
-        color: root.primary && !touch.has-hover ? #14231a : Mineral.text;
+        color: root.danger ? #ffd1c9 : root.primary && !(touch.has-hover || keyboard.has-focus) ? #14231a : Mineral.text;
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 15px;
     }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    animate background { duration: 135ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    keyboard := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+        changed has-focus => {
+            if self.has-focus { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { keyboard.focus(); root.clicked(); }
+        changed has-hover => {
+            if self.has-hover { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
 }
 
 component MineralTitle inherits Text {
@@ -263,30 +478,63 @@ component DeviceCard inherits Rectangle {
     Rectangle { x: 24px; y: 327px; width: parent.width - 48px; height: 1px; background: #363d38; }
     Text { x: 24px; y: 346px; width: parent.width - 64px; text: root.summary; color: Mineral.accent; font-size: 14px; overflow: elide; }
     Text { x: parent.width - 43px; y: 343px; text: "›"; color: Mineral.accent; font-size: 20px; }
-    hit := TouchArea { clicked => { root.clicked(); } }
+    animate background { duration: 135ms; easing: ease-out; }
+    hit := TouchArea {
+        clicked => { root.clicked(); }
+        changed has-hover => {
+            if self.has-hover { AppUi.show("Abre os ajustes do " + root.label + ".", root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide("Abre os ajustes do " + root.label + "."); }
+        }
+    }
 }
 
 component MineralPill inherits Rectangle {
     in property <string> label;
+    in property <string> help;
+    in property <bool> danger;
     in property <bool> selected;
     in property <bool> enabled: true;
     in property <bool> navigation;
     callback clicked();
     height: root.navigation ? 44px : 36px;
     border-radius: 8px;
-    background: root.selected ? (root.navigation ? Mineral.card : #363d38)
-        : area.has-hover ? #303631 : (root.navigation ? transparent : Mineral.bar);
+    background: root.danger ? (area.has-hover || keyboard.has-focus ? #54372f : #382b27)
+        : area.pressed ? #435749
+        : (area.has-hover || keyboard.has-focus) ? #35453a
+        : root.selected ? (root.navigation ? Mineral.card : #363d38) : (root.navigation ? transparent : Mineral.bar);
     Text {
         x: 12px;
         width: parent.width - 16px;
         text: root.label;
-        color: root.selected ? Mineral.accent : Mineral.muted;
+        color: root.danger ? #f0b9b0 : root.selected ? Mineral.accent : Mineral.muted;
         font-size: root.navigation ? 15px : 13px;
         font-weight: root.selected ? 600 : 400;
         vertical-alignment: center;
         overflow: elide;
     }
-    area := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    animate background { duration: 135ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    keyboard := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+        changed has-focus => {
+            if self.has-focus { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { keyboard.focus(); root.clicked(); }
+        changed has-hover => {
+            if self.has-hover { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
 }
 
 component MineralInput inherits Rectangle {
@@ -316,15 +564,17 @@ component MineralInput inherits Rectangle {
 
 component LightingMap inherits Rectangle {
     in property <string> effect;
-    in property <bool> fast;
-    property <[color]> neon: [#db36a7, #8353ff, #345bfb, #00b9dd, #6264ff];
-    function light(column: int, saved: color) -> color {
-        if root.effect == "custom" { return saved; }
-        if root.effect != "neon" { return F75State.fixed-preview-color; }
-        let phase = Math.mod(animation-tick() / (root.fast ? 380ms : 950ms) - column * 0.3, root.neon.length);
-        let start = Math.floor(phase);
-        return root.neon[Math.mod(start + 1, root.neon.length)].mix(root.neon[start], phase - start);
-    }
+    in property <float> brightness: 9;
+    in property <float> speed: 4;
+    in property <bool> colourful;
+    in property <bool> remapping;
+    in property <int> layer;
+    in property <int> remap-slot;
+    callback select-remap(int, string);
+    callback selected-key-changed(int);
+    property <int> pulse-row: -1;
+    property <int> pulse-col;
+    property <duration> pulse-at;
     // Coordinates follow the ANSI F75 frame in Figma, in a 506-unit case.
     property <[int]> row-offsets: [0, 13, 28, 43, 57, 71];
     property <[int]> key-x: [14, 73, 103, 133, 163, 203, 233, 263, 293, 331, 361, 391, 421, 14, 44, 74, 104, 134, 164, 194, 224, 254, 284, 314, 344, 374, 403, 460, 14, 59, 89, 119, 149, 179, 209, 239, 269, 299, 329, 359, 389, 419, 460, 14, 67, 97, 127, 157, 187, 217, 247, 277, 307, 337, 367, 395, 460, 14, 82, 112, 142, 172, 202, 232, 262, 292, 322, 352, 380, 434, 460, 14, 51, 89, 127, 313, 350, 400, 431, 461];
@@ -344,15 +594,26 @@ component LightingMap inherits Rectangle {
             property <int> position: root.row-offsets[row-index] + column;
             x: root.key-x[self.position] * root.width / 506;
             width: root.key-width[self.position] * root.width / 506;
-            property <color> light: root.light(column, key.color);
+            property <color> light: root.remapping || root.effect == "off" || root.brightness <= 0 ? #000000
+                : root.effect == "custom" ? #000.mix(key.color, clamp(root.brightness / 9, 0, 1))
+                : F75State.preview-light({
+                    effect: root.effect, row: row-index, column: column, position: self.position,
+                    age: (animation-tick() - root.pulse-at) / 1ms, tick: animation-tick() / 1ms,
+                    pulse-row: root.pulse-row, pulse-column: root.pulse-col, brightness: root.brightness,
+                    speed: root.speed, colourful: root.colourful, color-value: F75State.fixed-preview-color
+                });
             property <bool> lit: cap.light != #000000;
+            property <bool> selected: root.remapping ? root.remap-slot == key.slot : root.effect == "custom" && F75State.selected-key == key.slot;
             height: 28px;
             y: 0px;
             border-width: 1px;
-            border-color: F75State.selected-key == key.slot && root.effect == "custom" ? Mineral.accent
-                : cap.lit ? cap.light : #48544c;
+            border-color: cap.selected || key-hit.has-hover ? Mineral.accent : cap.lit ? #425149.mix(cap.light, 0.75) : #48544c;
             border-radius: 4px;
-            background: #2b322d;
+            background: cap.selected ? #40584a : key-hit.has-hover ? #36463b : #2b322d;
+            animate background { duration: 120ms; }
+            if root.remapping && F75State.remap-values[root.layer * 90 + key.slot] != 0: Rectangle {
+                x: parent.width - 7px; y: 3px; width: 4px; height: 4px; border-radius: 2px; background: Mineral.accent;
+            }
             Text {
                 x: 5px;
                 width: max(0px, parent.width - 8px);
@@ -363,9 +624,21 @@ component LightingMap inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            TouchArea {
-                enabled: root.effect == "custom" && !F75State.busy;
-                clicked => { F75State.select-key(key.slot); }
+            key-hit := TouchArea {
+                enabled: (root.remapping || root.effect == "custom" || root.effect == "reaction" || root.effect == "ripples_shining") && !F75State.busy;
+                accessible-role: button;
+                accessible-label: key.label;
+                clicked => {
+                    if root.remapping { root.select-remap(key.slot, key.label); }
+                    else if root.effect == "custom" {
+                        F75State.select-key(key.slot);
+                        root.selected-key-changed(key.slot);
+                    } else {
+                        root.pulse-row = row-index;
+                        root.pulse-col = column;
+                        root.pulse-at = animation-tick();
+                    }
+                }
             }
         }
     }
@@ -391,6 +664,501 @@ component LightingMap inherits Rectangle {
     }
 }
 
+export global AppUi {
+    in-out property <bool> show-help;
+    in-out property <string> help;
+    in-out property <length> help-x;
+    in-out property <length> help-y;
+    callback save-help(bool);
+    public function show(text: string, x: length, y: length) {
+        if AppUi.show-help && text != "" {
+            AppUi.help = text;
+            AppUi.help-x = x;
+            AppUi.help-y = y;
+        }
+    }
+    public function hide(text: string) {
+        if AppUi.help == text { AppUi.help = ""; }
+    }
+}
+
+component HelpLabel inherits Rectangle {
+    in property <string> label;
+    in property <string> help;
+    height: 21px;
+    Text { x: 0px; width: parent.width; text: root.label; color: Mineral.muted; font-size: 14px; vertical-alignment: center; }
+    hit := TouchArea {
+        enabled: AppUi.show-help && root.help != "";
+        changed has-hover => {
+            if self.has-hover { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
+}
+
+component MineralIcon inherits Image {
+    in property <int> index;
+    source: @image-url("assets/remap-icons.png");
+    source-clip-x: Math.mod(root.index, 8) * 28;
+    source-clip-y: Math.floor(root.index / 8) * 28;
+    source-clip-width: 28;
+    source-clip-height: 28;
+    width: 25px;
+    height: 25px;
+}
+
+component IconAction inherits Rectangle {
+    in property <int> icon;
+    in property <string> help: root.label;
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 40px;
+    height: 36px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: root.selected || hit.has-hover ? Mineral.accent : #414b43;
+    background: hit.pressed ? #485e50 : hit.has-hover || focus.has-focus ? #37483d : root.selected ? #35463b : Mineral.bar;
+    animate background, border-color { duration: 130ms; easing: ease-out; }
+    visible: root.icon >= 0;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    MineralIcon { index: root.icon; }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        clicked => { focus.focus(); root.clicked(); }
+        changed has-hover => {
+            if self.has-hover {
+                AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height);
+            } else { AppUi.help = ""; }
+        }
+    }
+}
+
+component MineralSlider inherits Rectangle {
+    in property <int> maximum;
+    in property <int> value;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <string> help;
+    callback changed(int);
+    height: 23px;
+    property <float> fraction: root.maximum > 0 ? root.value * 1.0 / root.maximum : 0;
+    function move-to(x: length) {
+        root.changed(round(clamp((x - 8px) / max(1px, root.width - 16px), 0, 1) * root.maximum));
+    }
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: 1;
+    accessible-action-increment => { if root.enabled { root.changed(min(root.maximum, root.value + 1)); } }
+    accessible-action-decrement => { if root.enabled { root.changed(max(0, root.value - 1)); } }
+    Rectangle {
+        x: 8px; y: (parent.height - self.height) / 2;
+        width: max(0px, parent.width - 16px); height: 5px; border-radius: 2.5px;
+        background: #4a574d;
+        Rectangle {
+            x: 0px; width: parent.width * root.fraction; height: parent.height; border-radius: 2.5px;
+            background: root.enabled ? Mineral.accent : Mineral.muted;
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) * root.fraction; width: 16px; height: 16px; border-radius: 8px;
+        background: root.enabled && (hit.has-hover || slider-focus.has-focus) ? #b5dbc1 : Mineral.accent;
+        border-width: slider-focus.has-focus ? 2px : 0px; border-color: #e4f1e7;
+        animate background { duration: 120ms; }
+    }
+    slider-focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow { root.changed(max(0, root.value - 1)); return accept; }
+            if event.text == Key.RightArrow || event.text == Key.UpArrow { root.changed(min(root.maximum, root.value + 1)); return accept; }
+            if event.text == Key.Home { root.changed(0); return accept; }
+            if event.text == Key.End { root.changed(root.maximum); return accept; }
+            return reject;
+        }
+        changed has-focus => {
+            if self.has-focus { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        changed pressed => { if self.pressed { slider-focus.focus(); root.move-to(self.mouse-x); } }
+        moved => { if self.pressed { root.move-to(self.mouse-x); } }
+        changed has-hover => {
+            if self.has-hover { AppUi.show(root.help, root.absolute-position.x, root.absolute-position.y + root.height); }
+            else { AppUi.hide(root.help); }
+        }
+    }
+}
+
+component F75Slider inherits VerticalLayout {
+    in property <int> field-index;
+    in property <string> help;
+    property <F75Field> field: F75State.fields[root.field-index];
+    spacing: 3px;
+    HorizontalLayout {
+        spacing: 8px;
+        HelpLabel { label: root.field.label; help: root.help; horizontal-stretch: 1; }
+        Text { text: root.field.options[root.field.selected]; color: Mineral.accent; vertical-alignment: center; }
+    }
+    MineralSlider {
+        maximum: max(0, root.field.options.length - 1);
+        value: max(0, root.field.selected);
+        enabled: !F75State.busy && root.field.options.length > 1;
+        label: root.field.label;
+        help: root.help;
+        changed(value) => { F75State.edit(root.field-index, root.field.options[value]); }
+    }
+}
+
+component F75ColorEditor inherits VerticalLayout {
+    property <duration> opened;
+    init => { root.opened = animation-tick(); }
+    opacity: clamp((animation-tick() - root.opened) / 150ms, 0, 1);
+    in property <string> rgb-value;
+    callback color-changed(string);
+    property <float> hue;
+    property <[string]> channels: F75State.color-parts(root.rgb-value);
+    spacing: 9px;
+    function stage-color() {
+        if red.value.is-float() && green.value.is-float() && blue.value.is-float() {
+            root.color-changed(F75State.rgb-hex(round(red.value.to-float()), round(green.value.to-float()), round(blue.value.to-float())));
+        }
+    }
+    Rectangle {
+        height: 92px;
+        border-radius: 6px;
+        background: hsv(root.hue, 1, 1);
+        clip: true;
+        Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(90deg, white, transparent); }
+        Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(180deg, transparent, black); }
+        TouchArea {
+            enabled: !F75State.busy;
+            function pick() {
+                root.color-changed(F75State.picker-hex(root.hue, clamp(self.mouse-x / self.width, 0, 1), clamp(1 - self.mouse-y / self.height, 0, 1)));
+            }
+            clicked => { self.pick(); }
+            moved => { if self.pressed { self.pick(); } }
+        }
+    }
+    Rectangle {
+        height: 15px;
+        border-radius: 5px;
+        background: @linear-gradient(90deg, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+        TouchArea {
+            enabled: !F75State.busy;
+            function pick() {
+                root.hue = clamp(self.mouse-x / self.width, 0, 1) * 360;
+                root.color-changed(F75State.picker-hex(root.hue, 1, 1));
+            }
+            clicked => { self.pick(); }
+            moved => { if self.pressed { self.pick(); } }
+        }
+    }
+    HelpLabel { label: "HEX"; help: "Escolhe a cor com seis dígitos hexadecimais, como 82C69F."; }
+    MineralInput {
+        value: root.rgb-value;
+        enabled: !F75State.busy;
+        edited(value) => { root.color-changed(value); }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            HelpLabel { label: "R"; help: "Intensidade do vermelho, de 0 a 255."; }
+            red := MineralInput { value: root.channels[0]; enabled: !F75State.busy; edited => { root.stage-color(); } }
+        }
+        VerticalLayout {
+            HelpLabel { label: "G"; help: "Intensidade do verde, de 0 a 255."; }
+            green := MineralInput { value: root.channels[1]; enabled: !F75State.busy; edited => { root.stage-color(); } }
+        }
+        VerticalLayout {
+            HelpLabel { label: "B"; help: "Intensidade do azul, de 0 a 255."; }
+            blue := MineralInput { value: root.channels[2]; enabled: !F75State.busy; edited => { root.stage-color(); } }
+        }
+    }
+}
+
+component F75Palette inherits Rectangle {
+    in-out property <bool> editor-open;
+    property <string> effect: F75State.fields[0].input;
+    property <bool> custom: root.effect == "custom";
+    property <bool> supports-multi: F75State.supports-colourful(root.effect);
+    property <bool> multi: F75State.fields[11].input == "1";
+    property <bool> has-color: root.custom || (root.supports-multi && !root.multi);
+    property <string> color-input: root.custom ? F75State.key-color : F75State.fields[2].input;
+    height: controls.preferred-height;
+    background: Mineral.card;
+    border-radius: 14px;
+
+    controls := VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        MineralTitle { text: "Paleta"; font-size: 20px; }
+        HelpLabel { label: "Efeito"; help: "Escolhe como a iluminação do F75 acende ou se movimenta."; }
+        ComboBox {
+            model: F75State.fields[0].options;
+            current-index: F75State.fields[0].selected;
+            enabled: !F75State.busy;
+            selected(value) => { F75State.edit(0, value); }
+        }
+        if root.effect != "off": F75Slider { field-index: 1; help: "Ajusta a intensidade da iluminação de 0 a 9."; }
+        if F75State.supports-speed(root.effect): F75Slider { field-index: 3; help: "Ajusta o ritmo da animação de 0 a 4."; }
+        if root.supports-multi: HorizontalLayout {
+            spacing: 5px;
+            CheckBox {
+                text: "Multicolorido";
+                checked: root.multi;
+                enabled: !F75State.busy;
+                toggled => { F75State.edit(11, self.checked ? "1" : "0"); }
+            }
+            HelpLabel { label: "?"; help: "Desmarque para escolher uma única cor."; visible: AppUi.show-help; }
+        }
+        if root.has-color: MineralPill {
+            label: (root.custom ? F75State.selected-key-label : "Cor única") + " · #" + root.color-input;
+            selected: root.editor-open;
+            enabled: !F75State.busy;
+            help: "Abre ou fecha o editor de cor visual, HEX e RGB.";
+            clicked => { root.editor-open = !root.editor-open; }
+        }
+        if root.has-color: Rectangle {
+            height: 9px;
+            border-radius: 4px;
+            background: root.custom ? F75State.selected-preview-color : F75State.fixed-preview-color;
+            animate background { duration: 130ms; }
+        }
+        if root.has-color && root.editor-open: F75ColorEditor {
+            rgb-value: root.color-input;
+            color-changed(value) => {
+                if root.custom {
+                    F75State.key-color = value;
+                    if value.character-count == 6 || value.character-count == 7 {
+                        F75State.color-keys(false, value);
+                    }
+                } else { F75State.edit(2, value); }
+            }
+        }
+        if root.custom && root.editor-open: MineralPill {
+            label: "Usar em todas as teclas";
+            help: "Copia a cor selecionada para todas as teclas no efeito Personalizado.";
+            enabled: !F75State.busy;
+            clicked => { F75State.color-keys(true, F75State.key-color); }
+        }
+    }
+}
+
+component F75PublicDetail inherits Rectangle {
+    in property <int> page;
+    in-out property <int> layer;
+    in-out property <int> slot;
+    in-out property <string> key-name: "Esc";
+    in-out property <int> group-index;
+    in-out property <bool> palette-open;
+    in-out property <string> combo-key;
+    in-out property <bool> combo-ctrl;
+    in-out property <bool> combo-shift;
+    in-out property <bool> combo-alt;
+    in-out property <bool> combo-win;
+    callback request-reset();
+    property <duration> shown-at;
+    init => { root.shown-at = animation-tick(); }
+    changed page => { root.shown-at = animation-tick(); }
+    opacity: clamp((animation-tick() - root.shown-at) / 165ms, 0, 1);
+    property <bool> stacked: root.width < 770px;
+    property <length> aside-width: root.stacked ? root.width : 224px;
+    property <length> main-width: root.stacked || root.page == 2 ? root.width : root.width - root.aside-width - 12px;
+    property <int> remap-row: root.layer * 90 + root.slot;
+    property <int> draft-action: F75State.remap-values[root.remap-row];
+    property <int> saved-action: F75State.saved-remap-values[root.remap-row];
+    property <F75RemapGroup> group: F75State.remap-groups[root.group-index];
+    property <int> combo-mask: (root.combo-ctrl ? 1 : 0) + (root.combo-shift ? 2 : 0)
+        + (root.combo-alt ? 4 : 0) + (root.combo-win ? 8 : 0);
+    property <string> effect: F75State.fields[0].input;
+    changed remap-row => { root.combo-key = ""; }
+    function action-name(index: int) -> string {
+        if index < F75State.remap-actions.length {
+            let name = F75State.remap-actions[index];
+            return name == "Reset (F75)" ? "Restaurar teclado" : name;
+        }
+        return F75State.combo-label(index);
+    }
+    function stage-combo() {
+        if F75State.valid-combo-key(root.combo-key) {
+            F75State.compose-remap(root.remap-row, root.combo-key, root.combo-mask);
+        }
+    }
+    out property <bool> invalid-combo: root.page == 1 && root.group-index == 4 && root.combo-key != ""
+        && !F75State.valid-combo-key(root.combo-key);
+    out property <length> body-height: root.page == 0
+        ? (root.stacked ? 312px + max(aside.preferred-height, 490px) : max(490px, aside.preferred-height))
+        : root.page == 1
+            ? (root.stacked ? editor.preferred-height + 12px + aside.preferred-height : max(editor.preferred-height, aside.preferred-height))
+            : behavior.preferred-height;
+    height: root.body-height;
+
+    Rectangle {
+        visible: root.page != 2;
+        x: 0px;
+        y: 0px;
+        width: root.main-width;
+        height: root.page == 0 ? 300px : editor.preferred-height;
+        background: Mineral.card;
+        border-radius: 14px;
+        if root.page == 0: MineralTitle { x: 15px; y: 14px; text: "Iluminação"; font-size: 22px; }
+        if root.page == 0: LightingMap {
+            x: (parent.width - 506px) / 2;
+            y: 48px;
+            width: 506px;
+            effect: root.effect;
+            brightness: F75State.fields[1].input.to-float();
+            speed: F75State.fields[3].input.to-float();
+            colourful: F75State.fields[11].input == "1";
+            selected-key-changed(key) => { if root.effect == "custom" { root.palette-open = true; } }
+        }
+        editor := VerticalLayout {
+            width: parent.width;
+            visible: root.page == 1;
+            padding: 14px;
+            spacing: 8px;
+            MineralTitle { text: "Remapeamento"; font-size: 22px; }
+            HorizontalLayout {
+                spacing: 6px;
+                for layer[index] in ["Padrão", "FN1", "FN2", "Tap"]: MineralPill {
+                    label: layer;
+                    selected: root.layer == index;
+                    help: "Mostra as ações de teclas da camada " + layer + ".";
+                    enabled: !F75State.busy;
+                    clicked => { root.layer = index; }
+                }
+            }
+            Rectangle {
+                height: 238px;
+                LightingMap {
+                    x: (parent.width - 506px) / 2;
+                    y: 0px;
+                    width: 506px;
+                    remapping: true;
+                    layer: root.layer;
+                    remap-slot: root.slot;
+                    select-remap(slot, label) => { root.slot = slot; root.key-name = label; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                for group[index] in F75State.remap-groups: MineralPill {
+                    label: group.label;
+                    help: "Mostra as ações da categoria " + group.label + ".";
+                    selected: root.group-index == index;
+                    clicked => { root.group-index = index; }
+                }
+            }
+            if root.group-index == 0: ComboBox {
+                model: root.group.actions;
+                current-index: root.draft-action < self.model.length ? root.draft-action : -1;
+                enabled: !F75State.busy;
+                selected => { F75State.edit-remap(root.remap-row, self.current-index); }
+            }
+            if root.group-index > 0 && root.group-index < 4: VerticalLayout {
+                spacing: 4px;
+                for line in [0, 1]: HorizontalLayout {
+                    spacing: 4px; alignment: start;
+                    for action[index] in root.group.actions: Rectangle {
+                        visible: index / 7 >= line && index / 7 < line + 1;
+                        width: self.visible ? 40px : 0px;
+                        height: self.visible ? 36px : 0px;
+                        if self.visible: IconAction {
+                            label: action == "Reset (F75)" ? "Restaurar teclado" : action;
+                            help: action == "Reset (F75)" ? "Restaura o teclado ao segurar a tecla atribuída por 3 segundos." : action;
+                            icon: root.group.first - F75State.remap-groups[1].first + index;
+                            selected: root.draft-action == root.group.first + index;
+                            enabled: !F75State.busy;
+                            clicked => { F75State.edit-remap(root.remap-row, root.group.first + index); }
+                        }
+                    }
+                }
+            }
+            if root.group-index == 4: VerticalLayout {
+                spacing: 5px;
+                HelpLabel { label: "Combinação"; help: "Marque os modificadores e digite a tecla que será enviada junto com eles."; }
+                HorizontalLayout {
+                    CheckBox { text: "Ctrl"; checked <=> root.combo-ctrl; toggled => { root.stage-combo(); } }
+                    CheckBox { text: "Shift"; checked <=> root.combo-shift; toggled => { root.stage-combo(); } }
+                    CheckBox { text: "Alt"; checked <=> root.combo-alt; toggled => { root.stage-combo(); } }
+                    CheckBox { text: "Win"; checked <=> root.combo-win; toggled => { root.stage-combo(); } }
+                }
+                LineEdit { placeholder-text: "Digite a tecla, por exemplo L"; text <=> root.combo-key; enabled: !F75State.busy; edited => { root.stage-combo(); } }
+                if root.invalid-combo: Text { text: "Digite uma tecla do F75, como L, F4 ou Enter."; color: #e8a9a0; }
+            }
+            MineralPill {
+                label: "Restaurar tecla";
+                help: "Prepara a restauração da tecla selecionada. Clique em Aplicar para enviar.";
+                enabled: !F75State.busy && root.draft-action != 0;
+                clicked => { root.combo-key = ""; F75State.edit-remap(root.remap-row, 0); }
+            }
+        }
+    }
+
+    aside := VerticalLayout {
+        x: root.stacked ? 0px : root.main-width + 12px;
+        y: root.stacked ? (root.page == 0 ? 312px : editor.preferred-height + 12px) : 0px;
+        width: root.aside-width;
+        visible: root.page != 2;
+        alignment: start;
+        if root.page == 0: F75Palette { editor-open <=> root.palette-open; }
+        if root.page == 1: Rectangle {
+            height: summary.preferred-height;
+            background: Mineral.card;
+            border-radius: 14px;
+            summary := VerticalLayout {
+                padding: 14px;
+                spacing: 6px;
+                MineralTitle { text: "Tecla " + root.key-name; font-size: 21px; }
+                Text { text: "Salvo no KittyHub"; color: Mineral.muted; }
+                Text { text: root.action-name(root.saved-action); color: Mineral.text; wrap: word-wrap; }
+                if root.draft-action != root.saved-action: Text { text: "Alteração pendente"; color: Mineral.muted; }
+                if root.draft-action != root.saved-action: Text { text: root.action-name(root.draft-action); color: Mineral.accent; wrap: word-wrap; }
+            }
+        }
+    }
+    behavior := VerticalLayout {
+        width: root.width;
+        visible: root.page == 2;
+        alignment: start;
+        Rectangle {
+            height: behavior-fields.preferred-height;
+            background: Mineral.card;
+            border-radius: 14px;
+            behavior-fields := VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                MineralTitle { text: "Comportamento"; font-size: 22px; }
+                F75Slider { field-index: 4; help: "Tempo sem uso antes de o teclado suspender para economizar bateria."; }
+                F75Slider { field-index: 5; help: "Filtra oscilações que podem registrar dois acionamentos num toque."; }
+                F75Slider { field-index: 6; help: "Ajusta a sensibilidade da camada Tap. Desligado desativa o Tap."; }
+                Rectangle { height: 1px; background: #3a443c; }
+                MineralPill {
+                    label: "Restaurar teclado"; danger: true;
+                    help: "Abre a confirmação para restaurar o F75 e o preset salvo no KittyHub.";
+                    enabled: !F75State.busy;
+                    clicked => { root.request-reset(); }
+                }
+            }
+        }
+    }
+}
+
 export component KittyHubWindow inherits Window {
     title: "KittyHub";
     preferred-width: root.bench ? 1080px : 1200px;
@@ -400,22 +1168,38 @@ export component KittyHubWindow inherits Window {
     min-height: root.bench ? 300px : 420px;
     no-frame: !root.bench;
     resize-border-width: root.bench ? 0px : 8px;
-    background: root.bench ? #202124 : Mineral.background;
+    background: root.bench ? Palette.background : Mineral.background;
     in property <bool> bench;
+    changed bench => {
+        Palette.color-scheme = root.bench ? ColorScheme.light : ColorScheme.dark;
+    }
+    init => {
+        Palette.color-scheme = root.bench ? ColorScheme.light : ColorScheme.dark;
+    }
     in property <float> scan-angle;
     in property <bool> v6-present;
     in property <bool> f75-present;
     in-out property <int> discovery;
     property <int> device;
     property <int> tab-index;
-    property <bool> mouse: root.device == 1;
+    property <int> dialog;
+    property <int> f75-layer;
+    property <int> f75-slot;
+    property <string> f75-key-name: "Esc";
+    property <int> f75-group;
+    property <bool> f75-palette-open;
+    property <string> f75-combo-key;
+    property <bool> f75-combo-ctrl;
+    property <bool> f75-combo-shift;
+    property <bool> f75-combo-alt;
+    property <bool> f75-combo-win;
+    changed dialog => { AppUi.help = ""; }
+    changed tab-index => { AppUi.help = ""; }
     property <bool> dirty: root.dpi-edited || root.selected-stage != root.active-stage
         || root.selected-polling != root.current-polling || root.selected-angle != root.current-angle
         || root.selected-ripple != root.current-ripple || root.input-key != root.current-key
         || root.input-sleep != root.current-sleep || root.input-deep-sleep != root.current-deep-sleep;
-    property <string> lighting-effect: F75State.fields.length > 0 ? F75State.fields[0].input : "fixed";
-    property <bool> custom-lighting: root.lighting-effect == "custom";
-    changed device => { root.tab-index = 0; }
+    changed device => { root.tab-index = 0; root.dialog = 0; AppUi.help = ""; }
 
     callback dismiss-discovery();
     callback close-window();
@@ -427,12 +1211,12 @@ export component KittyHubWindow inherits Window {
         x: 0px;
         y: 0px;
         width: root.width;
-        height: 64px;
+        height: 48px;
         background: Mineral.bar;
         WindowMoveArea { width: parent.width; height: parent.height; }
         for control[index] in [#ff5f57, #febc2e, #28c840]: hit := TouchArea {
             x: 14px + index * 24px;
-            y: 20px;
+            y: 12px;
             width: 24px;
             height: 24px;
             accessible-role: button;
@@ -460,15 +1244,22 @@ export component KittyHubWindow inherits Window {
                 if index == 2 { root.maximize-window(); }
             }
         }
-        MineralTitle { x: 100px; y: 19px; text: "KittyHub"; font-size: 21px; }
-        Text { x: parent.width - 128px; y: 23px; text: "Periféricos"; color: Mineral.muted; font-size: 14px; }
-        Rectangle { y: 63px; width: parent.width; height: 1px; background: #363d38; }
+        MineralTitle { x: 100px; y: 11px; text: "KittyHub"; font-size: 21px; }
+        IconAction {
+            x: parent.width - 52px; y: 7px; width: 36px; height: 34px;
+            icon: 32; label: "Configurações do app"; selected: root.dialog == 1;
+            clicked => { root.dialog = 1; }
+        }
+        Rectangle { y: 47px; width: parent.width; height: 1px; background: #363d38; }
     }
     if !root.bench && root.device == 0: ScrollView {
+        property <duration> opened;
+        init => { self.opened = animation-tick(); }
+        opacity: clamp((animation-tick() - self.opened) / 165ms, 0, 1);
         x: 0px;
-        y: 64px;
+        y: 48px;
         width: root.width;
-        height: root.height - 64px;
+        height: root.height - 48px;
         content-width: self.visible-width;
         content-height: root.discovery != 0 ? 510px : root.v6-present || root.f75-present ? 540px : 390px;
         Rectangle {
@@ -527,8 +1318,8 @@ export component KittyHubWindow inherits Window {
                 width: 380px;
                 height: 44px;
                 spacing: 16px;
-                MineralAction { label: "Configurar agora"; primary: true; clicked => { root.device = root.discovery; root.dismiss-discovery(); } }
-                MineralAction { label: "Configurar depois"; clicked => { root.dismiss-discovery(); } }
+                MineralAction { label: "Configurar agora"; help: "Abre os ajustes do dispositivo detectado."; primary: true; clicked => { root.device = root.discovery; root.dismiss-discovery(); } }
+                MineralAction { label: "Configurar depois"; help: "Mantém o dispositivo na lista para configurar depois."; clicked => { root.dismiss-discovery(); } }
             }
             if self.overview: HorizontalLayout {
                 y: 128px;
@@ -544,7 +1335,7 @@ export component KittyHubWindow inherits Window {
                 }
                 if root.f75-present: DeviceCard {
                     label: "AULA F75 Tri Mode";
-                    summary: "Iluminação · " + (root.custom-lighting ? "Personalizado" : root.lighting-effect == "neon" ? "Neon" : "Cor fixa");
+                    summary: F75State.fields.length > 0 ? "Iluminação · " + F75State.fields[0].options[F75State.fields[0].selected] : "Iluminação";
                     art: @image-url("assets/f75.svg");
                     art-width: 330px;
                     clicked => { root.device = 2; }
@@ -577,11 +1368,14 @@ export component KittyHubWindow inherits Window {
     in-out property <bool> dpi-edited;
     callback choose-dpi(int, string);
     callback apply-changes();
-    if !root.bench && root.device != 0: detail := ScrollView {
+    if !root.bench && root.device == 1: detail := ScrollView {
+        property <duration> opened;
+        init => { self.opened = animation-tick(); }
+        opacity: clamp((animation-tick() - self.opened) / 165ms, 0, 1);
         x: 0px;
-        y: 64px;
+        y: 48px;
         width: root.width;
-        height: root.height - 64px;
+        height: root.height - 48px;
         content-width: max(self.visible-width, 1000px);
         content-height: max(self.visible-height, 676px);
         canvas := Rectangle {
@@ -589,7 +1383,7 @@ export component KittyHubWindow inherits Window {
             y: 0px;
             width: detail.content-width;
             height: detail.content-height;
-            property <length> right-width: root.mouse ? 292px : 211px;
+            property <length> right-width: 292px;
             property <length> main-width: self.width - 320px - self.right-width - 23px;
             Text {
                 x: 40px;
@@ -599,19 +1393,20 @@ export component KittyHubWindow inherits Window {
                 font-size: 15px;
                 TouchArea { clicked => { root.device = 0; } }
             }
-            MineralTitle { x: 40px; y: 68px; text: root.mouse ? "Attack Shark V6" : "AULA F75 Tri Mode"; font-size: 34px; }
+            MineralTitle { x: 40px; y: 68px; text: "Attack Shark V6"; font-size: 34px; }
             Text { x: 41px; y: 117px; color: Mineral.accent; font-size: 14px; text: "Conectado · Dongle 2,4 GHz"; }
-            for tab[index] in (root.mouse ? ["Desempenho", "Sensor", "Energia"] : ["Iluminação", "Comportamento", "Remapeamento"]): MineralPill {
+            for tab[index] in ["Desempenho", "Sensor", "Energia"]: MineralPill {
                 x: 40px;
                 y: 173px + index * 53px;
                 width: 212px;
                 label: tab;
+                help: "Abre os ajustes de " + tab + " do V6.";
                 selected: root.tab-index == index;
                 navigation: true;
                 clicked => { root.tab-index = index; }
             }
 
-            if root.mouse: Rectangle {
+            Rectangle {
                 x: 280px;
                 y: 164px;
                 width: canvas.main-width;
@@ -635,6 +1430,7 @@ export component KittyHubWindow inherits Window {
                             spacing: 4px;
                             MineralPill {
                                 label: "" + stage.number;
+                                help: "Seleciona este estágio de DPI como ativo.";
                                 enabled: stage.enabled && !root.busy;
                                 selected: root.selected-stage == stage.number;
                                 clicked => { root.selected-stage = stage.number; }
@@ -658,6 +1454,7 @@ export component KittyHubWindow inherits Window {
                         spacing: 14px;
                         for rate in root.polling-options: MineralPill {
                             label: rate + " Hz";
+                            help: "Define quantas vezes por segundo o V6 envia sua posição ao computador.";
                             selected: root.selected-polling == rate;
                             enabled: root.stages.length > 0 && !root.busy;
                             clicked => { root.selected-polling = rate; }
@@ -669,9 +1466,9 @@ export component KittyHubWindow inherits Window {
                     spacing: 12px;
                     alignment: start;
                     MineralTitle { text: "Sensor"; font-size: 21px; }
-                    MineralPill { label: "Angle Snap"; selected: root.selected-angle; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-angle = !root.selected-angle; } }
-                    MineralPill { label: "Ripple Control"; selected: root.selected-ripple; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-ripple = !root.selected-ripple; } }
-                    Text { text: "Resposta (ms)"; color: Mineral.muted; }
+                    MineralPill { label: "Angle Snap"; help: "Suaviza pequenos desvios em movimentos que seguem uma linha reta."; selected: root.selected-angle; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-angle = !root.selected-angle; } }
+                    MineralPill { label: "Ripple Control"; help: "Filtra pequenas oscilações nos dados do sensor."; selected: root.selected-ripple; enabled: !root.busy && root.stages.length > 0; clicked => { root.selected-ripple = !root.selected-ripple; } }
+                    HelpLabel { label: "Resposta (ms)"; help: "Ajusta o tempo de resposta dos cliques do V6, em milissegundos."; }
                     MineralInput { value <=> root.input-key; enabled: !root.busy && root.stages.length > 0; }
                 }
                 if root.tab-index == 2: VerticalLayout {
@@ -679,13 +1476,13 @@ export component KittyHubWindow inherits Window {
                     spacing: 12px;
                     alignment: start;
                     MineralTitle { text: "Energia"; font-size: 21px; }
-                    Text { text: "Sleep (min)"; color: Mineral.muted; }
+                    HelpLabel { label: "Sleep (min)"; help: "Tempo sem uso até o mouse entrar em suspensão."; }
                     MineralInput { value <=> root.input-sleep; enabled: !root.busy && root.stages.length > 0; }
-                    Text { text: "Deep Sleep (min)"; color: Mineral.muted; }
+                    HelpLabel { label: "Deep Sleep (min)"; help: "Tempo sem uso até o modo de economia de energia mais profunda."; }
                     MineralInput { value <=> root.input-deep-sleep; enabled: !root.busy && root.stages.length > 0; }
                 }
             }
-            if root.mouse: Rectangle {
+            Rectangle {
                 x: canvas.width - 332px;
                 y: 164px;
                 width: 292px;
@@ -697,138 +1494,19 @@ export component KittyHubWindow inherits Window {
                 Text { x: 24px; y: 281px; width: parent.width - 48px; text: root.battery-value; color: Mineral.accent; font-size: 30px; font-weight: 600; wrap: word-wrap; }
             }
 
-            if !root.mouse: Rectangle {
-                x: 280px;
-                y: 164px;
-                width: canvas.main-width + 6px;
-                height: 385px;
-                background: Mineral.card;
-                border-radius: 17px;
-                MineralTitle { x: 20px; y: 18px; text: root.tab-index == 0 ? "Iluminação" : root.tab-index == 1 ? "Comportamento" : "Remapeamento"; font-size: 21px; }
-                if root.tab-index == 0: HorizontalLayout {
-                    x: 20px;
-                    y: 61px;
-                    width: 312px;
-                    height: 36px;
-                    spacing: 10px;
-                    for mode[index] in ["Cor fixa", "Neon", "Personalizado"]: MineralPill {
-                        width: index == 0 ? 92px : index == 1 ? 70px : 128px;
-                        label: mode;
-                        selected: F75State.fields.length > 0 && F75State.fields[0].selected == index;
-                        enabled: !F75State.busy;
-                        clicked => { F75State.edit(0, mode); }
-                    }
-                }
-                if root.tab-index == 0: LightingMap {
-                    x: 30px;
-                    y: 128px;
-                    width: parent.width - 60px;
-                    effect: root.lighting-effect;
-                    fast: F75State.fields.length > 3 && F75State.fields[3].input == "4";
-                }
-                if root.tab-index != 0: VerticalLayout {
-                    x: 20px;
-                    y: 62px;
-                    width: parent.width - 40px;
-                    height: parent.height - 82px;
-                    alignment: start;
-                    spacing: 10px;
-                    for field[index] in F75State.fields: VerticalLayout {
-                        if (root.tab-index == 1 && index >= 4 && index <= 6) || (root.tab-index == 2 && index >= 7): VerticalLayout {
-                            spacing: 4px;
-                            Text { text: field.label; color: Mineral.muted; }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                for option[oi] in field.options: MineralPill {
-                                    label: option;
-                                    selected: oi == field.selected;
-                                    enabled: !F75State.busy;
-                                    clicked => { F75State.edit(index, option); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if !root.mouse: Rectangle {
-                x: canvas.width - 251px;
-                y: 164px;
-                width: 211px;
-                height: 385px;
-                background: Mineral.card;
-                border-radius: 17px;
-                if root.tab-index == 0: Rectangle {
-                    width: parent.width;
-                    height: parent.height;
-                    MineralTitle { x: 18px; y: 20px; text: "Paleta"; font-size: 19px; }
-                    Text { x: 18px; y: 64px; text: root.custom-lighting ? "Tecla selecionada" : root.lighting-effect == "neon" ? "Velocidade" : "Cor fixa"; color: Mineral.muted; font-size: 13px; }
-                    if root.custom-lighting: Text { x: 18px; y: 88px; text: F75State.selected-key-label; color: Mineral.text; font-size: 20px; }
-                    if root.lighting-effect != "neon": Rectangle {
-                        x: 18px;
-                        y: 126px;
-                        width: 173px;
-                        height: 40px;
-                        border-radius: 8px;
-                        background: root.custom-lighting ? F75State.selected-preview-color : F75State.fixed-preview-color;
-                        TouchArea { enabled: root.custom-lighting && !F75State.busy; clicked => { F75State.color-keys(false, F75State.key-color); } }
-                    }
-                    if root.custom-lighting: MineralInput {
-                        x: 18px; y: 172px; width: 173px; value <=> F75State.key-color; enabled: !F75State.busy; plain: true;
-                        accepted(value) => { F75State.color-keys(false, value); }
-                    }
-                    if root.custom-lighting: MineralPill {
-                        x: 18px; y: 207px; width: 173px; height: 26px; label: "Definir cor da tecla"; enabled: !F75State.busy;
-                        clicked => { F75State.color-keys(false, F75State.key-color); }
-                    }
-                    if root.lighting-effect == "fixed" && F75State.fields.length > 2: MineralInput {
-                        x: 18px; y: 172px; width: 173px; value: F75State.fields[2].input; enabled: !F75State.busy; plain: true;
-                        edited(value) => { F75State.edit(2, value); }
-                    }
-                    if root.lighting-effect == "neon" && F75State.fields.length > 3: HorizontalLayout {
-                        x: 18px; y: 112px; width: 173px; height: 36px; spacing: 8px;
-                        for speed[index] in F75State.fields[3].options: MineralPill {
-                            label: speed; selected: F75State.fields[3].selected == index; enabled: !F75State.busy;
-                            clicked => { F75State.edit(3, speed); }
-                        }
-                    }
-                    Text { x: 18px; y: 235px; text: "Brilho"; color: Mineral.muted; font-size: 14px; }
-                    HorizontalLayout {
-                        x: 18px; y: 263px; width: 132px; height: 36px; spacing: 8px;
-                        for brightness[index] in ["Baixo", "Alto"]: MineralPill {
-                            label: index == 0 ? "3" : "9";
-                            selected: F75State.fields.length > 1 && F75State.fields[1].selected == index;
-                            enabled: !F75State.busy;
-                            clicked => { F75State.edit(1, brightness); }
-                        }
-                    }
-                    if root.custom-lighting: MineralPill {
-                        x: 6px; y: 323px; width: 199px; label: "Usar em todas as teclas";
-                        navigation: true; enabled: !F75State.busy;
-                        clicked => { F75State.color-keys(true, F75State.key-color); }
-                    }
-                }
-            }
             Rectangle { x: 40px; y: parent.height - 91px; width: parent.width - 80px; height: 1px; background: #363d38; }
             Text {
                 x: 40px;
                 y: parent.height - 57px;
                 width: parent.width - 360px;
-                text: root.mouse ? (root.dirty && !root.busy ? "Alterações pendentes" : root.status) : F75State.status;
+                text: root.dirty && !root.busy ? "Alterações pendentes" : root.status;
                 color: Mineral.muted;
                 font-size: 14px;
                 overflow: elide;
             }
-            if root.mouse && root.stages.length == 0 && !root.busy: MineralPill {
-                x: parent.width - 340px; y: parent.height - 68px; width: 108px; label: "Atualizar";
+            if root.stages.length == 0 && !root.busy: MineralPill {
+                x: parent.width - 340px; y: parent.height - 68px; width: 108px; label: "Atualizar"; help: "Tenta ler o perfil atual do V6 novamente.";
                 clicked => { root.refresh(); }
-            }
-            if !root.mouse && F75State.can-confirm-awake: MineralPill {
-                x: parent.width - 435px; y: parent.height - 68px; width: 204px; label: "O teclado já está acordado";
-                clicked => { F75State.already-awake(); }
-            }
-            if !root.mouse && F75State.available && !F75State.has-settings && !F75State.can-confirm-awake && !F75State.busy: MineralPill {
-                x: parent.width - 435px; y: parent.height - 68px; width: 204px; label: "Aplicar base inicial";
-                selected: F75State.initialize; clicked => { F75State.initialize = !F75State.initialize; }
             }
             MineralAction {
                 x: parent.width - 220px;
@@ -836,12 +1514,105 @@ export component KittyHubWindow inherits Window {
                 width: 180px;
                 label: "Aplicar";
                 primary: true;
-                enabled: root.mouse ? (!root.busy && root.dirty && root.stages.length > 0)
-                    : (F75State.available && !F75State.busy && (F75State.has-settings || F75State.initialize));
-                clicked => { if root.mouse { root.apply-changes(); } else { F75State.apply(); } }
+                enabled: !root.busy && root.dirty && root.stages.length > 0;
+                help: "Envia os ajustes pendentes ao V6.";
+                clicked => { root.apply-changes(); }
             }
         }
     }
+    if !root.bench && root.device == 2 && root.f75-present: Rectangle {
+        x: 0px; y: 48px;
+        width: root.width; height: root.height - 48px;
+
+        viewport := ScrollView {
+            width: parent.width;
+            height: parent.height - 66px;
+            content-width: self.visible-width;
+            content-height: f75-page.preferred-height;
+            f75-page := VerticalLayout {
+                width: viewport.content-width;
+                height: self.preferred-height;
+                padding-left: 20px; padding-right: 20px;
+                padding-top: 16px; padding-bottom: 12px;
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: start;
+                    MineralPill {
+                        label: "‹  Periféricos"; width: 125px; height: 28px;
+                        help: "Volta à lista de dispositivos conectados.";
+                        clicked => { root.device = 0; }
+                    }
+                }
+                MineralTitle { text: "AULA F75 Tri Mode"; font-size: 33px; }
+                Text { text: "Conectado · Dongle 2,4 GHz"; color: Mineral.accent; font-size: 14px; }
+                if root.width < 1040px: HorizontalLayout {
+                    spacing: 5px;
+                    for section[index] in ["Iluminação", "Remapeamento", "Comportamento"]: MineralPill {
+                        label: section; selected: root.tab-index == index; navigation: true;
+                        help: "Abre os ajustes de " + section + " do F75.";
+                        clicked => { root.tab-index = index; }
+                    }
+                }
+                Rectangle {
+                    height: f75-detail.body-height;
+                    if root.width >= 1040px: VerticalLayout {
+                        x: 0px; y: 0px; width: 140px;
+                        height: self.preferred-height; spacing: 5px;
+                        for section[index] in ["Iluminação", "Remapeamento", "Comportamento"]: MineralPill {
+                            label: section; selected: root.tab-index == index; navigation: true;
+                            help: "Abre os ajustes de " + section + " do F75.";
+                            clicked => { root.tab-index = index; }
+                        }
+                    }
+                    f75-detail := F75PublicDetail {
+                        x: root.width >= 1040px ? 152px : 0px;
+                        y: 0px;
+                        width: parent.width - self.x;
+                        page: root.tab-index;
+                        layer <=> root.f75-layer;
+                        slot <=> root.f75-slot;
+                        key-name <=> root.f75-key-name;
+                        group-index <=> root.f75-group;
+                        palette-open <=> root.f75-palette-open;
+                        combo-key <=> root.f75-combo-key;
+                        combo-ctrl <=> root.f75-combo-ctrl;
+                        combo-shift <=> root.f75-combo-shift;
+                        combo-alt <=> root.f75-combo-alt;
+                        combo-win <=> root.f75-combo-win;
+                        request-reset => { root.dialog = 2; }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            x: 0px; y: parent.height - 66px; width: parent.width; height: 66px;
+            background: Mineral.background;
+            Rectangle { x: 20px; y: 0px; width: parent.width - 40px; height: 1px; background: #363d38; }
+            HorizontalLayout {
+                padding-left: 20px; padding-right: 20px; spacing: 8px;
+                alignment: stretch;
+                Text { text: F75State.status; color: Mineral.muted; wrap: word-wrap; vertical-alignment: center; font-size: 13px; horizontal-stretch: 1; }
+                if F75State.can-confirm-awake: MineralPill {
+                    width: 182px; label: "Teclado já acordado";
+                    help: "Confirme se o teclado já está acordado para enviar os ajustes.";
+                    clicked => { F75State.already-awake(); }
+                }
+                if F75State.available && !F75State.has-settings && !F75State.busy: MineralPill {
+                    width: 150px; label: "Aplicar base inicial"; selected: F75State.initialize;
+                    help: "Permite gravar a base inicial do KittyHub quando ainda não há um preset local.";
+                    clicked => { F75State.initialize = !F75State.initialize; }
+                }
+                MineralAction {
+                    label: "Aplicar"; width: 156px; primary: true;
+                    help: "Envia os ajustes pendentes ao F75.";
+                    enabled: F75State.available && !F75State.busy && (F75State.has-settings || F75State.initialize)
+                        && !(root.tab-index == 1 && root.f75-group == 4 && root.f75-combo-key != "" && !F75State.valid-combo-key(root.f75-combo-key));
+                    clicked => { F75State.apply(); }
+                }
+            }
+        }
+    }
+
     if root.bench: HorizontalLayout {
         x: 0px;
         width: root.width;
@@ -964,4 +1735,93 @@ export component KittyHubWindow inherits Window {
             horizontal-stretch: 1;
         }
     }
+    if !root.bench && root.dialog != 0: Rectangle {
+        width: root.width; height: root.height;
+        background: #111613bd;
+        TouchArea { }
+        trap := FocusScope {
+            width: parent.width; height: parent.height;
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.dialog = 0; return accept; }
+                return reject;
+            }
+            Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(410px, parent.width - 34px);
+            height: dialog-fields.preferred-height;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #48574d;
+            background: Mineral.card;
+            property <duration> opened;
+            init => { self.opened = animation-tick(); }
+            opacity: clamp((animation-tick() - self.opened) / 160ms, 0, 1);
+            dialog-fields := VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                MineralTitle { text: root.dialog == 1 ? "Configurações do app" : "Restaurar teclado?"; font-size: 23px; }
+                if root.dialog == 1: VerticalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        CheckBox { text: "Iniciar com o sistema"; enabled: false; }
+                        Text { text: "Em breve"; color: Mineral.muted; vertical-alignment: center; horizontal-alignment: right; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        HelpLabel { label: "Temas"; help: "O KittyHub usa o tema Mineral Green."; }
+                        ComboBox { model: ["Mineral Green"]; current-index: 0; enabled: false; }
+                        Text { text: "Em breve"; color: Mineral.muted; vertical-alignment: center; }
+                    }
+                    CheckBox {
+                        text: "Exibir textos de ajuda";
+                        accessible-description: "Controla a ajuda ao passar o mouse ou focar uma função do app.";
+                        checked: AppUi.show-help;
+                        toggled => {
+                            AppUi.show-help = self.checked;
+                            if !self.checked { AppUi.help = ""; }
+                            AppUi.save-help(self.checked);
+                        }
+                    }
+                }
+                if root.dialog == 2: Text {
+                    text: "O F75 voltará aos padrões de fábrica. Depois que o envio concluir, o KittyHub restaura o preset salvo e descarta as edições pendentes.";
+                    color: Mineral.muted; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MineralAction {
+                        label: root.dialog == 1 ? "Fechar" : "Cancelar";
+                        help: root.dialog == 1 ? "Fecha as configurações do app." : "Fecha o aviso e mantém os ajustes.";
+                        clicked => { root.dialog = 0; }
+                    }
+                    if root.dialog == 2: MineralAction {
+                        label: "Restaurar teclado"; danger: true;
+                        help: "Restaura o teclado agora e atualiza o preset local após o envio.";
+                        primary: true; enabled: !F75State.busy && root.f75-present;
+                        clicked => { root.dialog = 0; F75State.factory-reset(); }
+                    }
+                }
+            }
+        }
+        }
+    }
+
+    if !root.bench && AppUi.show-help && AppUi.help != "": Rectangle {
+        x: clamp(AppUi.help-x, 8px, root.width - self.width - 8px);
+        y: AppUi.help-y + self.height + 8px < root.height ? AppUi.help-y + 4px : max(8px, AppUi.help-y - self.height - 34px);
+        width: 265px;
+        height: help-text.preferred-height + 16px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: #698473;
+        background: #2e3b32;
+        help-text := Text {
+            x: 8px; y: 8px; width: parent.width - 16px;
+            text: AppUi.help; wrap: word-wrap; color: Mineral.text; font-size: 13px;
+        }
+    }
+
 }

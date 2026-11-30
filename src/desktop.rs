@@ -109,9 +109,38 @@ impl Changes {
     }
 }
 
+fn register_preferences(ui: &KittyHubWindow) {
+    let config = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+            })
+    };
+    let Some(path) = config.map(|dir| dir.join("KittyHub").join("help-enabled")) else {
+        return;
+    };
+    let settings = ui.global::<AppUi>();
+    settings.set_show_help(std::fs::read_to_string(&path).is_ok_and(|value| value == "true"));
+    settings.on_save_help(move |enabled| {
+        if let Some(dir) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(dir)
+                .and_then(|()| std::fs::write(&path, enabled.to_string()))
+            {
+                eprintln!("Falha ao salvar preferência de ajuda: {error}");
+            }
+        }
+    });
+}
+
 pub fn run(bench: bool) -> Result<(), slint::PlatformError> {
     let ui = KittyHubWindow::new()?;
     ui.set_bench(bench);
+    if !bench {
+        register_preferences(&ui);
+    }
     ui.on_close_window(|| {
         let _ = slint::quit_event_loop();
     });
